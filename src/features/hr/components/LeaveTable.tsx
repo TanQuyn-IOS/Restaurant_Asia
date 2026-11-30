@@ -1,5 +1,5 @@
 import { CalendarOff, Check, Plus, XCircle } from 'lucide-react';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { formatDateVi } from '@/lib/format';
 import { LEAVE_STATE_META } from '@/lib/labels';
 import { classifyLeaveThreeState } from '@/store/useRestaurantStore';
@@ -69,7 +69,7 @@ export function LeaveTable({
           const ca = shiftMap.get(don.ma_ca_nghi);
           const displayName = nv ? cleanStaffName(nv.ho_ten) : don.ma_nhan_vien;
           const posMeta = nv ? STAFF_POSITION_META[nv.chuc_vu] : null;
-          const threeState = classifyLeaveThreeState(don.ngay_nghi, DEMO_TODAY);
+          const threeState = classifyLeaveThreeState(don.ngay_nghi, getTodayIso());
           const stateMeta = LEAVE_STATE_META[threeState];
           const approvalMeta = LEAVE_APPROVAL_META[don.trang_thai_duyet];
 

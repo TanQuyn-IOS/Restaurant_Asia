@@ -1,3 +1,5 @@
+import { calculateEstimatedCogsVnd } from '@/domain/bomAndCombo';
+import { getLocalTodayIso } from '@/domain/dateUtils';
 import { CASHFLOW_META, CUSTOMER_GROUP_META } from '@/lib/labels';
 import type {
   CuisineSchool,
@@ -164,6 +166,7 @@ export function calculateRevenueAnalytics(
   snapshot: DatabaseSnapshot,
   zoneFilter: string = 'ALL',
   scope: 'month' | 'today' = 'month',
+  todayIso: string = getLocalTodayIso(),
 ): RevenueAnalytics {
   const tableMap = new Map(snapshot.tbl_ban.map((b) => [b.ma_ban, b]));
   const dishMap = new Map(snapshot.tbl_mon_an.map((m) => [m.ma_mon_an, m]));
@@ -171,8 +174,9 @@ export function calculateRevenueAnalytics(
   const orderMap = new Map(snapshot.tbl_don_goi_mon.map((o) => [o.ma_order, o]));
 
   const filteredOrders = snapshot.tbl_don_goi_mon.filter((o) => {
-    if (zoneFilter === 'ALL') return true;
-    return tableMap.get(o.ma_ban)?.ma_khu_vuc === zoneFilter;
+    if (zoneFilter !== 'ALL' && tableMap.get(o.ma_ban)?.ma_khu_vuc !== zoneFilter) return false;
+    if (scope === 'today' && o.thoi_gian_mo_ban.slice(0, 10) !== todayIso) return false;
+    return true;
   });
   const allowedOrderIds = new Set(filteredOrders.map((o) => o.ma_order));
 
@@ -194,6 +198,7 @@ export function calculateRevenueAnalytics(
   for (const item of snapshot.tbl_chi_tiet_don_goi) {
     if (item.trang_thai_mon !== 'HoanThanh' && item.trang_thai_mon !== 'DaPhucVu') continue;
     if (!allowedOrderIds.has(item.ma_order)) continue;
+    if (scope === 'today' && item.thoi_gian_goi.slice(0, 10) !== todayIso) continue;
     const order = orderMap.get(item.ma_order);
     if (!order) continue;
 
@@ -251,15 +256,19 @@ export function calculateRevenueAnalytics(
   // Doanh thu sổ quỹ đã kết sổ lịch sử (loại trừ các giao dịch đã gắn với tbl_giao_dich_thanh_toan để không tính trùng)
   const paymentTxIds = new Set(snapshot.tbl_giao_dich_thanh_toan.map((g) => g.ma_giao_dich));
   const historicalSettledRevenue = snapshot.tbl_so_quy_dong_tien
-    .filter((tx) => tx.loai_thu_chi === 'ThuHoaDon' && !paymentTxIds.has(tx.ma_chung_tu_goc ?? ''))
+    .filter((tx) => {
+      if (tx.loai_thu_chi !== 'ThuHoaDon' || paymentTxIds.has(tx.ma_chung_tu_goc ?? '')) return false;
+      if (scope === 'today') return tx.ngay_ghi_so.slice(0, 10) === todayIso;
+      return true;
+    })
     .reduce((sum, tx) => sum + Number(tx.so_tien), 0);
 
-  const settledCashflowRevenue =
-    scope === 'month' && zoneFilter === 'ALL' ? historicalSettledRevenue : 0;
+  const settledCashflowRevenue = zoneFilter === 'ALL' ? historicalSettledRevenue : 0;
   const totalRevenue = settledCashflowRevenue + liveSessionRevenue;
 
   const validInvoices = snapshot.tbl_hoa_don.filter((h) => {
     if (h.trang_thai_tt === 'DaHuy') return false;
+    if (scope === 'today' && h.ngay_lap_hoa_don.slice(0, 10) !== todayIso) return false;
     if (zoneFilter === 'ALL') return true;
     const order = orderMap.get(h.ma_order);
     return order ? tableMap.get(order.ma_ban)?.ma_khu_vuc === zoneFilter : false;
@@ -297,6 +306,45 @@ export function calculateRevenueAnalytics(
     groupSlices,
     topGroup,
     topDishes,
+  };
+}
+
+export interface AccountingPnlSummary {
+  grossDishRevenue: number;
+  settledCashflowRevenue: number;
+  estimatedCogsVnd: number;
+  payrollExpenseVnd: number;
+  otherOperatingExpenseVnd: number;
+  accountingNetProfit: number;
+  accountingMarginPct: number;
+}
+
+/** Tính báo cáo Lãi/Lỗ kế toán (P&L) tách bạch khỏi dòng tiền thuần: Doanh thu − Giá vốn BOM − Lương − Chi phí khác. */
+export function calculateAccountingPnl(snapshot: DatabaseSnapshot): AccountingPnlSummary {
+  const analytics = calculateRevenueAnalytics(snapshot, 'ALL', 'month');
+  const estimatedCogsVnd = calculateEstimatedCogsVnd(snapshot);
+  const payrollExpenseVnd = snapshot.tbl_so_quy_dong_tien
+    .filter((tx) => tx.loai_thu_chi === 'ChiLuong')
+    .reduce((sum, tx) => sum + Number(tx.so_tien), 0);
+  const otherOperatingExpenseVnd = snapshot.tbl_so_quy_dong_tien
+    .filter((tx) => tx.loai_thu_chi === 'ChiVanHanhKhac')
+    .reduce((sum, tx) => sum + Number(tx.so_tien), 0);
+
+  const accountingNetProfit =
+    analytics.totalRevenue - estimatedCogsVnd - payrollExpenseVnd - otherOperatingExpenseVnd;
+  const accountingMarginPct =
+    analytics.totalRevenue > 0
+      ? Number(((accountingNetProfit / analytics.totalRevenue) * 100).toFixed(1))
+      : 0;
+
+  return {
+    grossDishRevenue: analytics.liveSessionRevenue,
+    settledCashflowRevenue: analytics.settledCashflowRevenue,
+    estimatedCogsVnd,
+    payrollExpenseVnd,
+    otherOperatingExpenseVnd,
+    accountingNetProfit,
+    accountingMarginPct,
   };
 }
 

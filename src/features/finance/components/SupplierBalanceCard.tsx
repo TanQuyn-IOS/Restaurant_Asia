@@ -11,12 +11,16 @@ interface SupplierBalanceCardProps {
   suppliers: NhaCungCap[];
   totalSupplierDebt: number;
   latestReceiptBySupplier: Map<string, { ma: string; ngay: string }>;
+  canPay?: boolean;
+  onOpenPayDebt?: () => void;
 }
 
 export function SupplierBalanceCard({
   suppliers,
   totalSupplierDebt,
   latestReceiptBySupplier,
+  canPay = false,
+  onOpenPayDebt,
 }: SupplierBalanceCardProps) {
   return (
     <Card className="flex flex-col xl:col-span-4">
@@ -76,17 +80,18 @@ export function SupplierBalanceCard({
 
         <div className="space-y-2">
           <Button
-            variant="secondary"
+            variant="primary"
             block
-            disabled
+            disabled={totalSupplierDebt <= 0 || !canPay || !onOpenPayDebt}
+            onClick={onOpenPayDebt}
             icon={<CreditCard size={15} />}
-            aria-describedby="pay-debt-disabled-note"
           >
             Ghi nhận thanh toán công nợ
           </Button>
-          <p id="pay-debt-disabled-note" className="text-xs text-ink-muted">
-            Nghiệp vụ tất toán công nợ tách rời chưa được mở ở phiên bản store hiện tại — vui lòng
-            ghi nhận số tiền trả ngay khi lập phiếu nhập hàng mới.
+          <p className="text-xs text-ink-muted">
+            {totalSupplierDebt > 0
+              ? 'Tất toán một phần hoặc toàn bộ công nợ NCC — tự động ghi chi vào Sổ quỹ Chủ.'
+              : 'Toàn bộ nhà cung cấp hiện không còn dư nợ.'}
           </p>
         </div>
       </CardBody>

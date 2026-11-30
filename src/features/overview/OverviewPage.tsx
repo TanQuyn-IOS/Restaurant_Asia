@@ -15,8 +15,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { DEMO_TODAY } from '@/lib/clock';
-import { formatClock, formatVnd, formatVndCompact } from '@/lib/format';
+import { getTodayIso } from '@/lib/clock';
+import { formatClock, formatDateVi, formatVnd, formatVndCompact } from '@/lib/format';
 import {
   CASHFLOW_META,
   GUEST_REQUEST_META,
@@ -61,9 +61,10 @@ export function OverviewPage() {
     ).length;
     const soldOutDishes = snapshot.tbl_mon_an.filter((m) => m.trang_thai_mon !== 'ConMon');
 
-    const shiftsToday = snapshot.tbl_phan_cong_ca.filter((p) => p.ngay_lam_viec === DEMO_TODAY);
+    const todayIso = getTodayIso();
+    const shiftsToday = snapshot.tbl_phan_cong_ca.filter((p) => p.ngay_lam_viec === todayIso);
     const onShiftNow = shiftsToday.filter((p) => p.trang_thai_ca === 'DangTruc').length;
-    const leavesToday = snapshot.tbl_don_nghi_phep.filter((d) => d.ngay_nghi === DEMO_TODAY);
+    const leavesToday = snapshot.tbl_don_nghi_phep.filter((d) => d.ngay_nghi === todayIso);
 
     const pendingRequests = snapshot.tbl_yeu_cau_khach_hang.filter(
       (r) => r.trang_thai_xu_ly !== 'DaHoanTat',
@@ -551,7 +552,7 @@ export function OverviewPage() {
                           {stats.onShiftNow} nhân viên đang trong ca
                         </p>
                         <p className="text-xs text-ink-muted">
-                          Tổng {stats.shiftsToday.length} lượt phân ca ngày 24/11/2026
+                          Tổng {stats.shiftsToday.length} lượt phân ca ngày {formatDateVi(getTodayIso())}
                         </p>
                       </div>
                     </div>

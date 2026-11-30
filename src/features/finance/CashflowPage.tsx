@@ -6,24 +6,28 @@ import {
   Calendar,
   Download,
   Landmark,
+  Plus,
   Search,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { getCurrentMonthIso } from '@/lib/clock';
 import { formatClock, formatDateVi, formatVnd, formatVndCompact } from '@/lib/format';
 import { CASHFLOW_META } from '@/lib/labels';
 import { useRestaurantStore, verifyRbacPermission } from '@/store/useRestaurantStore';
 import type { CashflowType } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Card, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
+import { Card, CardBody, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
 import { Input, Select } from '@/components/ui/Form';
 import { EmptyState, Table, Td, Th, Tr } from '@/components/ui/Misc';
 import { PageBody, PageHeader } from '@/components/ui/PageHeader';
 import { OwnerGuardCard } from './components/OwnerGuardCard';
+import { RecordCashflowModal } from './components/RecordCashflowModal';
 import {
   buildFinanceCsv,
+  calculateAccountingPnl,
   calculateCashflowSummary,
   downloadFinanceCsv,
 } from './financeHelpers';
@@ -32,15 +36,19 @@ const CASHFLOW_TYPES = Object.keys(CASHFLOW_META) as CashflowType[];
 
 export function CashflowPage() {
   const currentRole = useRestaurantStore((s) => s.currentRole);
-  const ledger = useRestaurantStore((s) => s.snapshot.tbl_so_quy_dong_tien);
+  const snapshot = useRestaurantStore((s) => s.snapshot);
+  const ledger = snapshot.tbl_so_quy_dong_tien;
+  const recordCashflowEntry = useRestaurantStore((s) => s.recordCashflowEntry);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<CashflowType | 'ALL'>('ALL');
   const [fundFilter, setFundFilter] = useState<'ALL' | 'TienMat' | 'TaiKhoanNganHang'>('ALL');
+  const [modalOpen, setModalOpen] = useState(false);
 
   const accessCheck = verifyRbacPermission(currentRole, 'VIEW_CASHFLOW');
 
   const summary = useMemo(() => calculateCashflowSummary(ledger), [ledger]);
+  const pnl = useMemo(() => calculateAccountingPnl(snapshot), [snapshot]);
 
   const filteredLedger = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -98,7 +106,7 @@ export function CashflowPage() {
         tx.so_du_quy_sau_gd,
       ];
     });
-    downloadFinanceCsv('so-quy-dong-tien-2026-11.csv', buildFinanceCsv(headers, rows));
+    downloadFinanceCsv(`so-quy-dong-tien-${getCurrentMonthIso()}.csv`, buildFinanceCsv(headers, rows));
   };
 
   const hasActiveFilters = searchQuery.trim() !== '' || typeFilter !== 'ALL' || fundFilter !== 'ALL';
@@ -110,14 +118,23 @@ export function CashflowPage() {
         title="Sổ quỹ dòng tiền"
         description="Giám sát toàn bộ dòng tiền thu vào, chi ra, số dư tiền mặt – ngân hàng và lãi/lỗ ròng theo thời gian thực."
         actions={
-          <Button
-            variant="secondary"
-            icon={<Download size={15} />}
-            onClick={handleExportCsv}
-            disabled={filteredLedger.length === 0}
-          >
-            Xuất sổ quỹ CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              icon={<Download size={15} />}
+              onClick={handleExportCsv}
+              disabled={filteredLedger.length === 0}
+            >
+              Xuất sổ quỹ CSV
+            </Button>
+            <Button
+              variant="primary"
+              icon={<Plus size={15} />}
+              onClick={() => setModalOpen(true)}
+            >
+              Lập phiếu Thu / Chi
+            </Button>
+          </div>
         }
       />
 
@@ -159,6 +176,40 @@ export function CashflowPage() {
           icon={<TrendingUp size={18} />}
         />
       </div>
+
+      {/* Bảng tóm tắt Lãi/Lỗ kế toán (COGS BOM + Lương + Vận hành) */}
+      <Card>
+        <CardBody className="grid grid-cols-1 gap-4 py-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <p className="eyebrow text-ink-muted">Giá vốn nguyên liệu (BOM ước tính)</p>
+            <p className="num mt-1 text-base font-medium text-ink">{formatVnd(pnl.estimatedCogsVnd)}</p>
+          </div>
+          <div>
+            <p className="eyebrow text-ink-muted">Chi lương & Chi vận hành khác</p>
+            <p className="num mt-1 text-base font-medium text-ink">
+              {formatVnd(pnl.payrollExpenseVnd + pnl.otherOperatingExpenseVnd)}
+            </p>
+          </div>
+          <div>
+            <p className="eyebrow text-ink-muted">Doanh thu đã quyết toán (Sổ quỹ)</p>
+            <p className="num mt-1 text-base font-medium text-st-empty-ink">
+              {formatVnd(pnl.settledCashflowRevenue)}
+            </p>
+          </div>
+          <div>
+            <p className="eyebrow text-ink-muted">Lợi nhuận kế toán ròng (P&L)</p>
+            <p
+              className={cn(
+                'num mt-1 text-base font-bold',
+                pnl.accountingNetProfit >= 0 ? 'text-primary' : 'text-st-serving-ink',
+              )}
+            >
+              {pnl.accountingNetProfit >= 0 ? '+' : '−'}
+              {formatVnd(Math.abs(pnl.accountingNetProfit))} ({pnl.accountingMarginPct}%)
+            </p>
+          </div>
+        </CardBody>
+      </Card>
 
       {/* Sổ cái dòng tiền (mockup 08) */}
       <Card>
@@ -360,6 +411,12 @@ export function CashflowPage() {
           </span>
         </CardFooter>
       </Card>
+
+      <RecordCashflowModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        onSubmit={recordCashflowEntry}
+      />
     </PageBody>
   );
 }

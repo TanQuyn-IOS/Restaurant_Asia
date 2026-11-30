@@ -7,10 +7,11 @@ import {
   Clock,
   Download,
   Plus,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { formatClock, formatDateVi, formatDayMonth } from '@/lib/format';
 import { classifyLeaveThreeState, useRestaurantStore } from '@/store/useRestaurantStore';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -20,6 +21,7 @@ import { PageBody, PageHeader } from '@/components/ui/PageHeader';
 import { AddShiftModal } from './components/AddShiftModal';
 import { RoleWorkspaceCard } from './components/RoleWorkspaceCard';
 import { ShiftTable } from './components/ShiftTable';
+import { StaffAndShiftModal } from './components/StaffAndShiftModal';
 import {
   SHIFT_STATUS_META,
   STAFF_POSITION_META,
@@ -35,19 +37,25 @@ import {
 } from './payroll';
 
 export function ShiftSchedulePage() {
+  const currentRole = useRestaurantStore((s) => s.currentRole);
   const staff = useRestaurantStore((s) => s.snapshot.tbl_nhan_vien);
   const shifts = useRestaurantStore((s) => s.snapshot.tbl_ca_lam_viec);
   const assignments = useRestaurantStore((s) => s.snapshot.tbl_phan_cong_ca);
   const leaves = useRestaurantStore((s) => s.snapshot.tbl_don_nghi_phep);
   const zones = useRestaurantStore((s) => s.snapshot.tbl_khu_vuc);
   const toggleShiftCheckInOut = useRestaurantStore((s) => s.toggleShiftCheckInOut);
+  const upsertStaff = useRestaurantStore((s) => s.upsertStaff);
+  const upsertShiftDefinition = useRestaurantStore((s) => s.upsertShiftDefinition);
 
+  const canManageHr = currentRole === 'Owner' || currentRole === 'HR' || currentRole === 'Manager';
+  const todayIso = getTodayIso();
   const [weekOffset, setWeekOffset] = useState(0);
-  const [selectedDay, setSelectedDay] = useState<string>(DEMO_TODAY);
+  const [selectedDay, setSelectedDay] = useState<string>(todayIso);
   const [zoneFilter, setZoneFilter] = useState<string>('ALL');
   const [addOpen, setAddOpen] = useState(false);
+  const [hrModalOpen, setHrModalOpen] = useState(false);
 
-  const weekDays = useMemo(() => getWeekDaysAnchored(DEMO_TODAY, weekOffset), [weekOffset]);
+  const weekDays = useMemo(() => getWeekDaysAnchored(todayIso, weekOffset), [todayIso, weekOffset]);
   const staffMap = useMemo(() => new Map(staff.map((n) => [n.ma_nhan_vien, n])), [staff]);
   const shiftMap = useMemo(() => new Map(shifts.map((c) => [c.ma_ca, c])), [shifts]);
   const zoneMap = useMemo(() => new Map(zones.map((z) => [z.ma_khu_vuc, z])), [zones]);
@@ -55,7 +63,7 @@ export function ShiftSchedulePage() {
 
   const kpis = useMemo(() => {
     const activeStaffCount = staff.filter((n) => n.trang_thai_lam_viec !== 'DaNghiViec').length;
-    const todayShifts = assignments.filter((p) => p.ngay_lam_viec === DEMO_TODAY);
+    const todayShifts = assignments.filter((p) => p.ngay_lam_viec === todayIso);
     const onShiftToday = todayShifts.filter((p) => p.trang_thai_ca === 'DangTruc').length;
     const completedToday = todayShifts.filter((p) => p.trang_thai_ca === 'HoanThanh').length;
 
@@ -70,7 +78,7 @@ export function ShiftSchedulePage() {
 
     const leavesToday = leaves.filter(
       (d) =>
-        classifyLeaveThreeState(d.ngay_nghi, DEMO_TODAY) === 'DangNghi' &&
+        classifyLeaveThreeState(d.ngay_nghi, todayIso) === 'DangNghi' &&
         d.trang_thai_duyet !== 'TuChoi',
     );
     const replacedToday = leavesToday.filter((d) => Boolean(d.ma_nv_thay_ca)).length;
@@ -89,7 +97,7 @@ export function ShiftSchedulePage() {
       absentToday: leavesToday.length,
       replacedToday,
     };
-  }, [staff, assignments, shiftMap, leaves]);
+  }, [staff, assignments, shiftMap, leaves, todayIso]);
 
   const countByDate = useMemo(() => {
     const map = new Map<string, number>();
@@ -178,6 +186,15 @@ export function ShiftSchedulePage() {
             >
               Xuất lịch CSV
             </Button>
+            {canManageHr && (
+              <Button
+                variant="secondary"
+                icon={<UserCog size={15} />}
+                onClick={() => setHrModalOpen(true)}
+              >
+                Nhân sự & Ca mẫu
+              </Button>
+            )}
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setAddOpen(true)}>
               Thêm ca
             </Button>
@@ -254,7 +271,7 @@ export function ShiftSchedulePage() {
                 variant="secondary"
                 onClick={() => {
                   setWeekOffset(0);
-                  setSelectedDay(DEMO_TODAY);
+                  setSelectedDay(todayIso);
                 }}
               >
                 Tuần này
@@ -365,8 +382,17 @@ export function ShiftSchedulePage() {
 
       <AddShiftModal
         open={addOpen}
-        defaultDate={selectedDay === 'ALL' ? DEMO_TODAY : selectedDay}
+        defaultDate={selectedDay === 'ALL' ? todayIso : selectedDay}
         onClose={() => setAddOpen(false)}
+      />
+
+      <StaffAndShiftModal
+        open={hrModalOpen}
+        onClose={() => setHrModalOpen(false)}
+        staff={staff}
+        shifts={shifts}
+        onSaveStaff={upsertStaff}
+        onSaveShift={upsertShiftDefinition}
       />
     </PageBody>
   );

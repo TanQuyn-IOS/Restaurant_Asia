@@ -1,19 +1,20 @@
 import { create } from 'zustand';
 import { io, Socket } from 'socket.io-client';
-import {
-  DatabaseSnapshot,
-  RoleCode,
-  CustomerGroupType,
-  OrderItemStatus,
-  PaymentMethodType,
-  GuestRequestType,
-  LeaveThreeState,
-  TingNotification,
-  MonAn,
+import type {
   Ban,
+  CaLamViec,
+  CashflowType,
+  CustomerGroupType,
+  DatabaseSnapshot,
+  GuestRequestType,
   KhuVuc,
+  MonAn,
+  NhanVien,
+  PaymentMethodType,
+  RoleCode,
+  TingNotification,
 } from '../types/database';
-import { INITIAL_DATABASE_SNAPSHOT } from '../data/seedData';
+import { INITIAL_DATABASE_SNAPSHOT, createLiveSeedSnapshot } from '../data/seedData';
 import { playKitchenTingSound } from '../utils/soundNotifier';
 import {
   authenticateStaffFromSnapshot,
@@ -23,174 +24,88 @@ import {
   type AuthSession,
   type AuthUser,
 } from '../lib/auth';
+import type { DetachTableOutcome } from '../features/floor/tableSplit';
 import {
-  applyDetachMergedTable,
-  applyTransferOrMergeTable,
-  type DetachTableOutcome,
-} from '../features/floor/tableSplit';
-import { attachTableOriginTag } from '../features/floor/tableOriginTag';
+  calculateCompletedOrderBill,
+  canCancelOrderItem,
+  canReleaseTableWithDeleteButton,
+  classifyLeaveThreeState,
+  getLocalTodayIso,
+  mutateAddArea,
+  mutateAddDishToMenu,
+  mutateAddTable,
+  mutateAdjustInventoryStock,
+  mutateAdvanceKdsDishStatus,
+  mutateAssignStaffShift,
+  mutateCancelOrderItemBeforeCooking,
+  mutateCancelReservation,
+  mutateCreateAccount,
+  mutateCreateReservation,
+  mutateCreateWarehouseImportOrder,
+  mutateDecideLeaveRequest,
+  mutateDeleteArea,
+  mutateDeleteReleaseTableSession,
+  mutateDeleteTable,
+  mutateDetachMergedTable,
+  mutateLinkMemberToTableOrder,
+  mutateLockBillAndSendToCashier,
+  mutateMarkDishServedAtTable,
+  mutateOpenTableSession,
+  mutatePaySupplierDebt,
+  mutateProcessInvoicePayment,
+  mutateRecordCashflowEntry,
+  mutateResolveGuestQrRequest,
+  mutateSendGuestQrSupportRequest,
+  mutateSetComboComponents,
+  mutateSetDishBom,
+  mutateSettleMonthlyPayroll,
+  mutateSubmitLeaveRequest,
+  mutateSubmitOrderItems,
+  mutateToggleDishAvailability,
+  mutateToggleShiftCheckInOut,
+  mutateTransferOrMergeTable,
+  mutateUpdateAccount,
+  mutateUpdateArea,
+  mutateUpdateDish,
+  mutateUpdateTable,
+  mutateUpsertCategory,
+  mutateUpsertCustomer,
+  mutateUpsertShiftDefinition,
+  mutateUpsertStaff,
+  verifyRbacPermission,
+  type ActorContext,
+  type CreateReservationInput,
+  type MutationResult,
+  type UpsertCustomerInput,
+} from '../domain';
+
+// Re-export các hàm thuần nghiệp vụ để giữ nguyên 100% tương thích import & unit tests
+export {
+  calculateCompletedOrderBill,
+  canCancelOrderItem,
+  canReleaseTableWithDeleteButton,
+  verifyRbacPermission,
+  classifyLeaveThreeState,
+};
 
 // ============================================================================
-// HÀM NGHIỆP VỤ THUẦN KHIẾT (PURE BUSINESS RULES FUNCTIONS — DÙNG CHO UNIT TEST >= 80%)
+// ZUSTAND STORE & API-FIRST + SOCKET.IO ROOM REALTIME CLIENT
 // ============================================================================
 
-/**
- * RÀNG BUỘC SỐNG CÒN FR-15 & UC-05:
- * Chỉ các món có trạng thái IN ('HoanThanh', 'DaPhucVu') mới được nạp vào tổng tiền hóa đơn!
- */
-export function calculateCompletedOrderBill(
-  snapshot: DatabaseSnapshot,
-  maOrder: string,
-): {
-  completedItemsCount: number;
-  pendingItemsCount: number;
-  tongTienMonHoanThanh: number;
-  tienCocTru: number;
-  tyLeGiamVip: number;
-  tienGiamGia: number;
-  tienThueVat: number;
-  tongTienPhaiTra: number;
-} {
-  const order = snapshot.tbl_don_goi_mon.find((o) => o.ma_order === maOrder);
-  const allItems = snapshot.tbl_chi_tiet_don_goi.filter((i) => i.ma_order === maOrder && i.trang_thai_mon !== 'DaHuy');
-
-  const completedItems = allItems.filter(
-    (i) => i.trang_thai_mon === 'HoanThanh' || i.trang_thai_mon === 'DaPhucVu',
-  );
-  const pendingItems = allItems.filter(
-    (i) => i.trang_thai_mon === 'ChoCheBien' || i.trang_thai_mon === 'DangCheBien',
-  );
-
-  const tongTienMonHoanThanh = completedItems.reduce(
-    (sum, item) => sum + Number(item.don_gia_thoi_diem) * Number(item.so_luong),
-    0,
-  );
-
-  let tienCocTru = 0;
-  if (order?.ma_phieu_dat) {
-    const phieuDat = snapshot.tbl_phieu_dat_ban.find((p) => p.ma_phieu_dat === order.ma_phieu_dat);
-    if (phieuDat) {
-      tienCocTru = Number(phieuDat.tien_dat_coc || 0);
-    }
-  }
-
-  let tyLeGiamVip = 0;
-  if (order?.ma_khach_hang) {
-    const kh = snapshot.tbl_khach_hang.find((k) => k.ma_khach_hang === order.ma_khach_hang);
-    if (kh) {
-      if (kh.hang_the === 'Diamond') tyLeGiamVip = 0.15;
-      else if (kh.hang_the === 'Gold') tyLeGiamVip = 0.1;
-      else if (kh.hang_the === 'Silver') tyLeGiamVip = 0.05;
-    }
-  }
-
-  const tienGiamGia = Math.round(tongTienMonHoanThanh * tyLeGiamVip);
-  const sauGiam = Math.max(0, tongTienMonHoanThanh - tienGiamGia);
-  const tienThueVat = Math.round(sauGiam * 0.08); // Thuế GTGT F&B 8%
-  const tongTienPhaiTra = Math.max(0, sauGiam + tienThueVat - tienCocTru);
-
-  return {
-    completedItemsCount: completedItems.length,
-    pendingItemsCount: pendingItems.length,
-    tongTienMonHoanThanh,
-    tienCocTru,
-    tyLeGiamVip,
-    tienGiamGia,
-    tienThueVat,
-    tongTienPhaiTra,
-  };
-}
-
-/**
- * FR-11 & UC-03: Kiểm tra quyền hủy món (Chỉ cho phép hủy nếu Bếp chưa bấm 'DangCheBien')
- */
-export function canCancelOrderItem(status: OrderItemStatus): { allowed: boolean; reason?: string } {
-  if (status === 'ChoCheBien') {
-    return { allowed: true };
-  }
-  return {
-    allowed: false,
-    reason: 'Món ăn đã được Bếp tiếp nhận chế biến hoặc đã hoàn thành, tuyệt đối không thể hủy!',
-  };
-}
-
-/**
- * FR-02 & UC-09: Kiểm tra điều kiện bấm nút DELETE giải phóng bàn
- */
-export function canReleaseTableWithDeleteButton(
-  snapshot: DatabaseSnapshot,
-  maBan: string,
-): { allowed: boolean; reason?: string } {
-  const ban = snapshot.tbl_ban.find((b) => b.ma_ban === maBan);
-  if (!ban) return { allowed: false, reason: 'Không tìm thấy mã bàn!' };
-  if (ban.trang_thai_ban === 'Trong') {
-    return { allowed: false, reason: 'Bàn đang ở trạng thái Bàn trống!' };
-  }
-
-  const activeOrder = snapshot.tbl_don_goi_mon.find(
-    (o) => o.ma_ban === maBan && o.trang_thai_order !== 'DaGiaiPhong',
-  );
-
-  if (activeOrder) {
-    const hoaDon = snapshot.tbl_hoa_don.find((h) => h.ma_order === activeOrder.ma_order);
-    if (!hoaDon || hoaDon.trang_thai_tt !== 'DaThanhToan') {
-      return {
-        allowed: false,
-        reason: 'Bàn chưa thanh toán hóa đơn hoàn tất, không thể bấm DELETE giải phóng bàn!',
-      };
-    }
-  }
-
-  return { allowed: true };
-}
-
-/**
- * FR-17 &FR-19: Kiểm tra quyền RBAC cho các thao tác nhạy cảm
- */
-export function verifyRbacPermission(
-  role: RoleCode,
-  action: 'VIEW_CASHFLOW' | 'MODIFY_INVOICE_ITEMS' | 'IMPORT_INVENTORY',
-): { allowed: boolean; statusCode: 200 | 403; message?: string } {
-  if (action === 'VIEW_CASHFLOW' || action === 'IMPORT_INVENTORY') {
-    if (role !== 'Owner') {
-      return {
-        allowed: false,
-        statusCode: 403,
-        message: `[CHẶN BẢO MẬT 403 - FR-19] Vai trò '${role}' bị ẨN HOÀN TOÀN Doanh thu, Sổ quỹ dòng tiền, Lãi/Lỗ và Giá vốn nhập kho!`,
-      };
-    }
-  }
-
-  if (action === 'MODIFY_INVOICE_ITEMS') {
-    if (role === 'Cashier') {
-      return {
-        allowed: false,
-        statusCode: 403,
-        message: '[CHẶN CHỐNG THẤT THOÁT 403 - FR-17] Giao diện Thu ngân bị khóa cứng ở chế độ Chỉ đọc (Read-only), cấm thêm/sửa/xóa món!',
-      };
-    }
-  }
-
-  return { allowed: true, statusCode: 200 };
-}
-
-/**
- * FR-21 & UC-11: Tự động phân loại trạng thái nghỉ phép (ĐÃ NGHỈ - ĐANG NGHỈ - SẮP NGHỈ) theo ngày tham chiếu
- */
-export function classifyLeaveThreeState(ngayNghi: string, referenceDate = '2026-11-24'): LeaveThreeState {
-  if (ngayNghi < referenceDate) return 'DaNghi';
-  if (ngayNghi === referenceDate) return 'DangNghi';
-  return 'SapNghi';
-}
-
-// ============================================================================
-// ZUSTAND STORE & SOCKET.IO / BROADCAST-CHANNEL REALTIME ENGINE
-// ============================================================================
-
-const STORAGE_KEY = 'ac_rms_27_tables_snapshot_v1';
+const STORAGE_KEY = 'ac_rms_27_tables_snapshot_v2';
 const AUTH_STORAGE_KEY = 'ac_rms_auth_session_v2';
 let socketClient: Socket | null = null;
 let broadcastChannel: BroadcastChannel | null = null;
+let mutationQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueClientMutation<T>(task: () => Promise<T>): Promise<T> {
+  const next = mutationQueue.then(task, task);
+  mutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 function loadInitialAuthSession(): AuthSession | null {
   if (typeof window === 'undefined') return null;
@@ -242,7 +157,16 @@ function loadInitialSnapshot(): DatabaseSnapshot {
   } catch {
     // ignore storage errors
   }
-  return structuredClone(INITIAL_DATABASE_SNAPSHOT);
+  return createLiveSeedSnapshot(getLocalTodayIso());
+}
+
+function saveLocalSnapshot(snapshot: DatabaseSnapshot) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage quota
+  }
 }
 
 export type ActiveModuleTab =
@@ -256,6 +180,13 @@ export type ActiveModuleTab =
   | 'MOD-08-OWNER'
   | 'MOD-09-QR'
   | 'MOD-10-RBAC';
+
+export interface ActionOutcome<T = unknown> {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  data?: T;
+}
 
 interface RestaurantStoreState {
   snapshot: DatabaseSnapshot;
@@ -282,9 +213,19 @@ interface RestaurantStoreState {
     confirmPassword: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   toggleAccountLock: (maTaiKhoan: string) => Promise<void>;
-  linkMemberToTableOrder: (maBan: string, maKhachHang: string) => boolean;
+  createAccount: (payload: {
+    ten_dang_nhap: string;
+    mat_khau: string;
+    ma_nhan_vien: string;
+    ma_vai_tro: string;
+  }) => Promise<ActionOutcome>;
+  updateAccount: (
+    maTaiKhoan: string,
+    payload: { ma_vai_tro?: string; trang_thai_khoa?: boolean; new_password?: string },
+  ) => Promise<ActionOutcome>;
+  linkMemberToTableOrder: (maBan: string, maKhachHang: string) => Promise<boolean>;
 
-  // Actions
+  // System & Realtime
   initRealtimeSync: () => Promise<void>;
   setRole: (role: RoleCode) => void;
   setActiveTab: (tab: ActiveModuleTab) => void;
@@ -295,36 +236,74 @@ interface RestaurantStoreState {
   dismissTingNotification: (id: string) => void;
   resetAllDataToSeed: () => Promise<void>;
 
-  // MOD-01: Quản lý Bàn & Sơ đồ nhà hàng
-  addArea: (area: Omit<KhuVuc, 'trang_thai'>) => void;
-  addTable: (table: Omit<Ban, 'ma_qr_code' | 'ma_ban_chinh' | 'trang_thai_ban'>) => void;
-  createReservation: (payload: {
-    ho_ten: string;
-    so_dien_thoai: string;
-    loai_khach: CustomerGroupType;
-    ma_ban: string;
-    thoi_gian_den: string;
-    so_nguoi: number;
-    tien_dat_coc: number;
-    ghi_chu_tiec: string;
-    ten_cong_ty?: string;
-    ma_so_thue?: string;
-    dia_chi_cong_ty?: string;
-  }) => void;
+  // MOD-01: Quản lý Bàn, Khu vực & Đặt bàn
+  addArea: (area: Omit<KhuVuc, 'trang_thai'>) => Promise<ActionOutcome>;
+  updateArea: (
+    maKhuVuc: string,
+    payload: Partial<Pick<KhuVuc, 'ten_khu_vuc' | 'suc_chua_toi_da' | 'mo_ta' | 'trang_thai'>>,
+  ) => Promise<ActionOutcome>;
+  deleteArea: (maKhuVuc: string) => Promise<ActionOutcome>;
+  addTable: (table: Omit<Ban, 'ma_qr_code' | 'ma_ban_chinh' | 'trang_thai_ban'>) => Promise<ActionOutcome>;
+  updateTable: (
+    maBan: string,
+    payload: Partial<Pick<Ban, 'ten_ban' | 'ma_khu_vuc' | 'loai_ban' | 'so_ghe'>>,
+  ) => Promise<ActionOutcome>;
+  deleteTable: (maBan: string) => Promise<ActionOutcome>;
+  createReservation: (payload: CreateReservationInput) => Promise<ActionOutcome>;
+  cancelReservation: (maPhieuDat: string, refundDeposit?: boolean) => Promise<ActionOutcome>;
   openTableSession: (payload: {
     ma_ban: string;
     loai_khach: CustomerGroupType;
     ma_khach_hang?: string | null;
     ma_phieu_dat?: string | null;
     ghep_ban_phu_ids?: string[];
-  }) => void;
-  transferOrMergeTable: (maBanNguon: string, maBanDich: string, mode: 'transfer' | 'merge') => void;
-  detachMergedTable: (childTableId: string) => DetachTableOutcome;
-  deleteReleaseTableSession: (maBan: string) => void;
+  }) => Promise<ActionOutcome>;
+  transferOrMergeTable: (
+    maBanNguon: string,
+    maBanDich: string,
+    mode: 'transfer' | 'merge',
+  ) => Promise<ActionOutcome>;
+  detachMergedTable: (childTableId: string) => Promise<DetachTableOutcome>;
+  deleteReleaseTableSession: (maBan: string) => Promise<ActionOutcome>;
 
-  // MOD-03: Quản lý Thực đơn Châu Á
-  toggleDishAvailability: (maMonAn: string, nextState: MonAn['trang_thai_mon']) => void;
-  addDishToMenu: (dish: Omit<MonAn, 'ma_mon_an'>) => void;
+  // MOD-02: Khách hàng & VAT
+  upsertCustomer: (payload: UpsertCustomerInput) => Promise<ActionOutcome>;
+
+  // MOD-03: Quản lý Thực đơn Châu Á, BOM & Combo
+  upsertCategory: (payload: {
+    ma_danh_muc?: string;
+    ten_danh_muc: string;
+    truong_phai_am_thuc: 'VietNam' | 'TrungHoa' | 'NhatBan' | 'HanQuoc' | 'ThaiLan';
+    thu_tu_hien_thi?: number;
+    trang_thai?: 'HoatDong' | 'TamNgung';
+  }) => Promise<ActionOutcome>;
+  toggleDishAvailability: (maMonAn: string, nextState: MonAn['trang_thai_mon']) => Promise<ActionOutcome>;
+  addDishToMenu: (dish: Omit<MonAn, 'ma_mon_an'>) => Promise<ActionOutcome>;
+  updateDish: (
+    maMonAn: string,
+    payload: Partial<
+      Pick<
+        MonAn,
+        | 'ten_mon_an'
+        | 'ma_danh_muc'
+        | 'don_gia'
+        | 'hinh_anh_url'
+        | 'mo_ta'
+        | 'muc_do_cay'
+        | 'thoi_gian_nau_tb'
+        | 'trang_thai_mon'
+        | 'is_combo'
+      >
+    >,
+  ) => Promise<ActionOutcome>;
+  setDishBom: (
+    maMonAn: string,
+    items: { ma_nguyen_lieu: string; dinh_luong_tieu_hao: number; ty_le_hao_hut: number }[],
+  ) => Promise<ActionOutcome>;
+  setComboComponents: (
+    maCombo: string,
+    components: { ma_mon_thanh_phan: string; so_luong_mon: number; ghi_chu_combo?: string | null }[],
+  ) => Promise<ActionOutcome>;
 
   // MOD-04 & MOD-09: Gọi món, Hủy món, Nhận món & Chốt Bill
   submitOrderItems: (payload: {
@@ -336,16 +315,19 @@ interface RestaurantStoreState {
       muc_do_cay_yc: 0 | 1 | 2 | 3;
       ghi_chu_mon: string;
     }[];
-  }) => void;
-  cancelOrderItemBeforeCooking: (maChiTietOrder: string) => void;
-  markDishServedAtTable: (maChiTietOrder: string) => void;
-  lockBillAndSendToCashier: (maBan: string) => void;
+  }) => Promise<ActionOutcome>;
+  cancelOrderItemBeforeCooking: (maChiTietOrder: string) => Promise<ActionOutcome>;
+  markDishServedAtTable: (maChiTietOrder: string) => Promise<ActionOutcome>;
+  lockBillAndSendToCashier: (maBan: string) => Promise<ActionOutcome>;
 
   // MOD-05: Bếp KDS Realtime
-  advanceKdsDishStatus: (maChiTietOrder: string, nextStatus: 'DangCheBien' | 'HoanThanh') => void;
+  advanceKdsDishStatus: (
+    maChiTietOrder: string,
+    nextStatus: 'DangCheBien' | 'HoanThanh',
+  ) => Promise<ActionOutcome>;
 
   // MOD-06: Thu ngân Read-Only & Thanh toán
-  attemptIllegalCashierModification: () => void;
+  attemptIllegalCashierModification: () => Promise<void>;
   processReadOnlyInvoicePayment: (payload: {
     ma_hoa_don: string;
     phuong_thuc: PaymentMethodType;
@@ -353,26 +335,42 @@ interface RestaurantStoreState {
     xuat_vat: boolean;
     ma_so_thue_vat?: string;
     ten_cong_ty_vat?: string;
-  }) => void;
+    diem_su_dung?: number;
+  }) => Promise<ActionOutcome>;
 
-  // MOD-07: Nhân sự Ca kíp & Nghỉ phép 3 trạng thái
+  // MOD-07: Nhân sự, Ca kíp, Nghỉ phép & Bảng lương
+  upsertStaff: (payload: {
+    ma_nhan_vien?: string;
+    ho_ten: string;
+    so_dien_thoai: string;
+    cccd: string;
+    ngay_sinh: string;
+    chuc_vu: NhanVien['chuc_vu'];
+    luong_co_ban_ca: number;
+    trang_thai_lam_viec?: NhanVien['trang_thai_lam_viec'];
+  }) => Promise<ActionOutcome>;
+  upsertShiftDefinition: (payload: CaLamViec) => Promise<ActionOutcome>;
   assignStaffShift: (payload: {
     ma_nhan_vien: string;
     ma_ca: string;
     ngay_lam_viec: string;
     ma_khu_vuc_truc: string;
-  }) => void;
+  }) => Promise<ActionOutcome>;
   submitLeaveRequest: (payload: {
     ma_nhan_vien: string;
     ngay_nghi: string;
     ma_ca_nghi: string;
     ly_do: string;
-    ma_nv_thay_ca: string;
-  }) => void;
-  approveOrRejectLeave: (maDonNghi: string, decision: 'DaDuyet' | 'TuChoi') => void;
-  toggleShiftCheckInOut: (maPhanCong: string) => void;
+    ma_nv_thay_ca?: string | null;
+  }) => Promise<ActionOutcome<{ ma_don_nghi: string }>>;
+  approveOrRejectLeave: (maDonNghi: string, decision: 'DaDuyet' | 'TuChoi') => Promise<ActionOutcome>;
+  toggleShiftCheckInOut: (maPhanCong: string) => Promise<ActionOutcome>;
+  settleMonthlyPayroll: (
+    thangNam: string,
+    hinhThucQuy?: 'TienMat' | 'TaiKhoanNganHang',
+  ) => Promise<ActionOutcome>;
 
-  // MOD-08: Sổ quỹ Dòng tiền & Nhập kho Nguyên liệu (Độc quyền Chủ)
+  // MOD-08: Sổ quỹ, Kho & Nhà cung cấp (Độc quyền Chủ)
   createWarehouseImportOrder: (payload: {
     ma_nha_cung_cap: string;
     ma_nguyen_lieu: string;
@@ -381,1349 +379,889 @@ interface RestaurantStoreState {
     han_su_dung_lo: string;
     tien_da_thanh_toan: number;
     hinh_thuc_quy: 'TienMat' | 'TaiKhoanNganHang';
-  }) => void;
+  }) => Promise<ActionOutcome>;
+  paySupplierDebt: (payload: {
+    ma_nha_cung_cap: string;
+    so_tien_tra: number;
+    hinh_thuc_quy: 'TienMat' | 'TaiKhoanNganHang';
+    ghi_chu?: string;
+  }) => Promise<ActionOutcome>;
+  adjustInventoryStock: (payload: {
+    ma_nguyen_lieu: string;
+    so_luong_moi: number;
+    ly_do: string;
+  }) => Promise<ActionOutcome>;
+  recordCashflowEntry: (payload: {
+    loai_thu_chi: CashflowType;
+    so_tien: number;
+    hinh_thuc_quy: 'TienMat' | 'TaiKhoanNganHang';
+    ma_chung_tu_goc?: string | null;
+    dien_giai: string;
+  }) => Promise<ActionOutcome>;
 
   // MOD-09: Yêu cầu hỗ trợ từ Mobile QR
-  sendGuestQrSupportRequest: (maBan: string, loaiYeuCau: GuestRequestType, ghiChu?: string) => void;
-  resolveGuestQrRequest: (maYeuCau: string) => void;
-}
-
-function broadcastAndPersist(
-  nextSnapshot: DatabaseSnapshot,
-  actionType: string,
-  tingAlert?: TingNotification,
-) {
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSnapshot));
-    } catch {
-      // ignore storage quota
-    }
-  }
-  if (broadcastChannel) {
-    broadcastChannel.postMessage({ snapshot: nextSnapshot, actionType, tingAlert });
-  }
-  if (socketClient && socketClient.connected) {
-    socketClient.emit('acrms:push_update', { snapshot: nextSnapshot, actionType, tingAlert });
-  } else if (typeof window !== 'undefined') {
-    fetch('/api/v1/sync', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders(),
-      },
-      body: JSON.stringify({ snapshot: nextSnapshot, actionType, tingAlert }),
-    }).catch(() => { });
-  }
+  sendGuestQrSupportRequest: (
+    maBan: string,
+    loaiYeuCau: GuestRequestType,
+    ghiChu?: string,
+  ) => Promise<ActionOutcome>;
+  resolveGuestQrRequest: (maYeuCau: string) => Promise<ActionOutcome>;
 }
 
 const INITIAL_AUTH = loadInitialAuthSession();
 
-export const useRestaurantStore = create<RestaurantStoreState>((set, get) => ({
-  snapshot: loadInitialSnapshot(),
-  authUser: INITIAL_AUTH?.user ?? null,
-  authToken: INITIAL_AUTH?.token ?? null,
-  currentRole: INITIAL_AUTH?.user.role ?? 'Waitstaff',
-  activeTab: 'MOD-01-TABLES',
-  selectedTableId: 'B-101',
-  qrLockedTableId: null,
-  tingNotifications: [
-    {
-      id: 'TING-INIT-1',
-      ma_ban: 'VIP-01',
-      ten_ban: 'Phòng VIP 01 (Hoàng Kim)',
-      ten_mon_an: 'Thuyền Sashimi Cá Hồi & Cá Ngừ Đại Dương',
-      thoi_gian: '17:44:00',
-      da_doc: false,
-    },
-  ],
-  lastBannerAlert: null,
-  backendConnected: false,
-  backendEngineLabel: 'Hybrid MySQL 3NF (27 Tables)',
-
-  initRealtimeSync: async () => {
-    if (typeof window === 'undefined') return;
-
-    // 1. Cross-Tab BroadcastChannel
-    if ('BroadcastChannel' in window && !broadcastChannel) {
-      broadcastChannel = new BroadcastChannel('ac_rms_realtime_bus');
-      broadcastChannel.onmessage = (event) => {
-        const { snapshot, tingAlert } = event.data || {};
-        if (snapshot?.tbl_ban) {
-          if (tingAlert) {
-            playKitchenTingSound();
-            set((state) => ({
-              snapshot,
-              tingNotifications: [tingAlert, ...state.tingNotifications],
-              lastBannerAlert: {
-                type: 'success',
-                text: `🔔 TING! Bếp vừa hoàn thành món "${tingAlert.ten_mon_an}" cho ${tingAlert.ten_ban}!`,
-              },
-            }));
-          } else {
-            set({ snapshot });
-          }
-        }
+export const useRestaurantStore = create<RestaurantStoreState>((set, get) => {
+  function currentActor(forceGuestQr = false): ActorContext {
+    if (forceGuestQr) return { role: 'GuestQR' };
+    const { authUser, currentRole } = get();
+    if (authUser) {
+      return {
+        role: authUser.role,
+        ma_nhan_vien: authUser.ma_nhan_vien,
+        ma_tai_khoan: authUser.ma_tai_khoan,
+        ten_dang_nhap: authUser.ten_dang_nhap,
       };
     }
+    return { role: currentRole };
+  }
 
-    // 2. Fetch state from Node.js Express + MySQL Backend
-    try {
+  function applySuccessToStore<T>(
+    nextSnapshot: DatabaseSnapshot,
+    actionType: string,
+    message: string,
+    tingAlert?: TingNotification | null,
+    bannerType: 'success' | 'warning' = 'success',
+    data?: T,
+  ): ActionOutcome<T> {
+    if (!get().backendConnected) {
+      saveLocalSnapshot(nextSnapshot);
+    }
+    if (broadcastChannel && !get().backendConnected) {
+      broadcastChannel.postMessage({ snapshot: nextSnapshot, actionType, tingAlert: tingAlert ?? undefined });
+    }
+    if (tingAlert) {
+      playKitchenTingSound();
+      set((state) => ({
+        snapshot: nextSnapshot,
+        tingNotifications: [tingAlert, ...state.tingNotifications],
+        lastBannerAlert: { type: bannerType, text: message },
+      }));
+    } else {
+      set({
+        snapshot: nextSnapshot,
+        lastBannerAlert: { type: bannerType, text: message },
+      });
+    }
+    return { ok: true, message, data };
+  }
+
+  async function runApiOrLocal<T>(
+    endpoint: string,
+    method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+    body: unknown | undefined,
+    localFallback: (current: DatabaseSnapshot, actor: ActorContext) => MutationResult<T>,
+    options: {
+      forceGuestQr?: boolean;
+      bannerType?: 'success' | 'warning';
+      onSuccess?: (resultData: T | undefined, snapshot: DatabaseSnapshot) => void;
+    } = {},
+  ): Promise<ActionOutcome<T>> {
+    return enqueueClientMutation(async () => {
       const token = get().authToken;
-      const res = await fetch('/api/v1/state', {
-        headers: authHeaders(token),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data?.tbl_ban) {
-          set({
-            snapshot: json.data,
-            backendConnected: true,
-            backendEngineLabel: json.meta?.dbStatus?.engine || 'MySQL 8.0 Server',
+      if (typeof window !== 'undefined') {
+        try {
+          const res = await fetch(endpoint, {
+            method,
+            headers: {
+              ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+              ...authHeaders(token),
+            },
+            body: body !== undefined ? JSON.stringify(body) : undefined,
           });
+
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const json = (await res.json()) as {
+              data?: {
+                snapshot: DatabaseSnapshot;
+                message: string;
+                actionType: string;
+                tingAlert?: TingNotification | null;
+                resultData?: T;
+              };
+              error?: { message?: string };
+            };
+
+            if (res.ok && json.data?.snapshot) {
+              set({ backendConnected: true });
+              const out = applySuccessToStore<T>(
+                json.data.snapshot,
+                json.data.actionType,
+                json.data.message,
+                json.data.tingAlert,
+                options.bannerType,
+                json.data.resultData,
+              );
+              options.onSuccess?.(json.data.resultData, json.data.snapshot);
+              return out;
+            }
+
+            if (res.status >= 400 && res.status < 500) {
+              const errMsg = json.error?.message || 'Thao tác không hợp lệ.';
+              set({ lastBannerAlert: { type: 'error', text: errMsg } });
+              return { ok: false, error: errMsg };
+            }
+          }
+        } catch {
+          // Server không chạy riêng — fallback chạy cùng domain engine cục bộ
         }
       }
-    } catch {
-      // Backend server not running separately; local store works seamlessly
-    }
 
-    // 3. Socket.io Realtime Connection
-    if (!socketClient) {
-      socketClient = io({
-        path: '/socket.io',
-        transports: ['websocket', 'polling'],
-        reconnectionAttempts: 3,
-      });
+      const actor = currentActor(options.forceGuestQr);
+      const localRes = localFallback(get().snapshot, actor);
+      if (!localRes.ok) {
+        set({ lastBannerAlert: { type: 'error', text: localRes.message } });
+        return { ok: false, error: localRes.message };
+      }
 
-      socketClient.on('connect', () => {
-        set({ backendConnected: true });
-      });
+      const out = applySuccessToStore<T>(
+        localRes.snapshot,
+        localRes.actionType,
+        localRes.message,
+        localRes.tingAlert,
+        options.bannerType,
+        localRes.data,
+      );
+      options.onSuccess?.(localRes.data, localRes.snapshot);
+      return out;
+    });
+  }
 
-      socketClient.on('acrms:state_updated', (payload: {
-        snapshot: DatabaseSnapshot;
-        tingAlert?: TingNotification;
-      }) => {
-        if (payload?.snapshot?.tbl_ban) {
-          if (payload.tingAlert) {
-            playKitchenTingSound();
-            set((state) => ({
-              snapshot: payload.snapshot,
-              tingNotifications: [payload.tingAlert!, ...state.tingNotifications],
-              lastBannerAlert: {
-                type: 'success',
-                text: `🔔 TING! Bếp vừa hoàn thành món "${payload.tingAlert!.ten_mon_an}" cho ${payload.tingAlert!.ten_ban}!`,
-              },
-            }));
-          } else {
-            set({ snapshot: payload.snapshot });
+  return {
+    snapshot: loadInitialSnapshot(),
+    authUser: INITIAL_AUTH?.user ?? null,
+    authToken: INITIAL_AUTH?.token ?? null,
+    currentRole: INITIAL_AUTH?.user.role ?? 'Waitstaff',
+    activeTab: 'MOD-01-TABLES',
+    selectedTableId: 'B-101',
+    qrLockedTableId: null,
+    tingNotifications: [
+      {
+        id: 'TING-INIT-1',
+        ma_ban: 'VIP-01',
+        ten_ban: 'Phòng VIP 01 (Hoàng Kim)',
+        ten_mon_an: 'Thuyền Sashimi Cá Hồi & Cá Ngừ Đại Dương',
+        thoi_gian: '17:44:00',
+        da_doc: false,
+      },
+    ],
+    lastBannerAlert: null,
+    backendConnected: false,
+    backendEngineLabel: 'Hybrid 3NF Local Engine (27 Tables)',
+
+    initRealtimeSync: async () => {
+      if (typeof window === 'undefined') return;
+
+      if ('BroadcastChannel' in window && !broadcastChannel) {
+        broadcastChannel = new BroadcastChannel('ac_rms_realtime_bus');
+        broadcastChannel.onmessage = (event) => {
+          if (get().backendConnected) return; // Khi có Server Socket.io, server là nguồn sự thật duy nhất
+          const { snapshot, tingAlert } = event.data || {};
+          if (snapshot?.tbl_ban) {
+            if (tingAlert) {
+              playKitchenTingSound();
+              set((state) => ({
+                snapshot,
+                tingNotifications: [tingAlert, ...state.tingNotifications],
+                lastBannerAlert: {
+                  type: 'success',
+                  text: `🔔 TING! Bếp vừa hoàn thành món "${tingAlert.ten_mon_an}" cho ${tingAlert.ten_ban}!`,
+                },
+              }));
+            } else {
+              set({ snapshot });
+            }
           }
-        }
-      });
-    }
-  },
-
-  setRole: (role) => {
-    const currentTab = get().activeTab;
-    let nextTab: ActiveModuleTab = currentTab;
-
-    // FR-19: Nếu chuyển sang Quản lý sảnh (Manager) mà đang ở trang Dòng tiền Chủ (MOD-08), lập tức chuyển về Sơ đồ bàn
-    if (role === 'Manager' && currentTab === 'MOD-08-OWNER') {
-      nextTab = 'MOD-01-TABLES';
-    } else if (role === 'Waitstaff') {
-      nextTab = 'MOD-01-TABLES';
-    } else if (role === 'Kitchen') {
-      nextTab = 'MOD-05-KDS';
-    } else if (role === 'Cashier') {
-      nextTab = 'MOD-06-CASHIER';
-    } else if (role === 'HR') {
-      nextTab = 'MOD-07-HR';
-    } else if (role === 'GuestQR') {
-      nextTab = 'MOD-09-QR';
-    }
-
-    set({
-      currentRole: role,
-      activeTab: nextTab,
-      qrLockedTableId: role === 'GuestQR' ? get().selectedTableId : null,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã chuyển phiên làm việc sang vai trò: ${role}`,
-      },
-    });
-  },
-
-  setActiveTab: (tab) => {
-    const role = get().currentRole;
-    if (tab === 'MOD-08-OWNER' && role !== 'Owner') {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: `[CHẶN BẢO MẬT 403 - FR-19] Tài khoản '${role}' bị ẨN HOÀN TOÀN Doanh thu, Sổ quỹ dòng tiền, Lãi/Lỗ và Giá vốn nhập kho! Chỉ Chủ nhà hàng (Owner) được phép truy cập.`,
-        },
-      });
-      return;
-    }
-    set({ activeTab: tab });
-  },
-
-  setSelectedTableId: (maBan) => {
-    if (get().qrLockedTableId && get().qrLockedTableId !== maBan) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: '[KHÓA CỨNG BÀN QR - FR-25] Giao diện khách hàng quét mã QR đã khóa cố định theo bàn, không được phép tự đổi sang bàn khác!',
-        },
-      });
-      return;
-    }
-    set({ selectedTableId: maBan });
-  },
-
-  enterIsolatedQrMode: (maBan) => {
-    set({
-      currentRole: 'GuestQR',
-      activeTab: 'MOD-09-QR',
-      selectedTableId: maBan,
-      qrLockedTableId: maBan,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã mở Cổng Khách Hàng Mobile QR độc lập tại ${maBan} (Khóa đổi bàn & Ẩn hoàn toàn nút đăng nhập nhân viên).`,
-      },
-    });
-  },
-
-  exitIsolatedQrMode: () => {
-    set({
-      currentRole: 'Waitstaff',
-      activeTab: 'MOD-01-TABLES',
-      qrLockedTableId: null,
-    });
-  },
-
-  clearAlert: () => set({ lastBannerAlert: null }),
-
-  dismissTingNotification: (id) =>
-    set((state) => ({
-      tingNotifications: state.tingNotifications.map((n) =>
-        n.id === id ? { ...n, da_doc: true } : n,
-      ),
-    })),
-
-  // ── MOD-10: Xác thực Đăng nhập nhân viên, Đổi mật khẩu & Khóa tài khoản (FR-26) ──
-  loginStaff: async (username, password) => {
-    // 1. Thử xác thực qua Backend Express (trả về JWT ký số HMAC-SHA256)
-    try {
-      const res = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const json = (await res.json()) as {
-          data?: { token: string; user: AuthUser };
-          error?: { message?: string };
         };
-        if (res.ok && json.data?.user) {
-          const { token, user } = json.data;
-          saveAuthSession({ user, token });
-          set({
-            authUser: user,
-            authToken: token,
-            currentRole: user.role,
-            backendConnected: true,
-            lastBannerAlert: {
-              type: 'success',
-              text: `Xin chào ${user.ho_ten} — đã đăng nhập thành công!`,
-            },
-          });
-          // Tải lại snapshot đúng phạm vi quyền RBAC của tài khoản vừa đăng nhập
-          await get().initRealtimeSync();
-          return { ok: true, user };
-        }
-        if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 429) {
-          return { ok: false, error: json.error?.message || 'Đăng nhập không thành công.' };
-        }
       }
-    } catch {
-      // Backend không chạy riêng — chuyển sang xác thực cục bộ trên snapshot 27 bảng
-    }
 
-    // 2. Fallback cục bộ (khi chạy riêng `npm run dev:client` không kèm server)
-    const localResult = authenticateStaffFromSnapshot(get().snapshot, username, password);
-    if (!localResult.ok) {
-      return { ok: false, error: localResult.message };
-    }
-
-    saveAuthSession({ user: localResult.user, token: null });
-    set({
-      authUser: localResult.user,
-      authToken: null,
-      currentRole: localResult.user.role,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Xin chào ${localResult.user.ho_ten} — đã đăng nhập thành công!`,
-      },
-    });
-    return { ok: true, user: localResult.user };
-  },
-
-  logoutStaff: () => {
-    saveAuthSession(null);
-    set({
-      authUser: null,
-      authToken: null,
-      currentRole: 'Waitstaff',
-      lastBannerAlert: {
-        type: 'success',
-        text: 'Đã đăng xuất khỏi phiên làm việc an toàn.',
-      },
-    });
-  },
-
-  changeOwnPassword: async (currentPassword, newPassword, confirmPassword) => {
-    const authUser = get().authUser;
-    if (!authUser) {
-      return { ok: false, error: 'Bạn chưa đăng nhập.' };
-    }
-
-    const validationErr = validateNewPassword(currentPassword, newPassword, confirmPassword);
-    if (validationErr) return { ok: false, error: validationErr };
-
-    const token = get().authToken;
-    if (token) {
       try {
-        const res = await fetch('/api/v1/auth/change-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
-          body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+        const token = get().authToken;
+        const res = await fetch('/api/v1/state', {
+          headers: authHeaders(token),
         });
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          const json = (await res.json()) as { status?: string; error?: { message?: string } };
-          if (!res.ok) {
-            return { ok: false, error: json.error?.message || 'Không thể đổi mật khẩu.' };
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.data?.tbl_ban) {
+            set({
+              snapshot: json.data,
+              backendConnected: true,
+              backendEngineLabel: json.meta?.dbStatus?.engine || 'MySQL 8.0 Server',
+            });
           }
-          set({
-            lastBannerAlert: {
-              type: 'success',
-              text: 'Đã cập nhật mật khẩu mới thành công!',
-            },
-          });
-          return { ok: true };
         }
       } catch {
-        // fallback local
+        // Offline client-only fallback
       }
-    }
 
-    const next = structuredClone(get().snapshot);
-    const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === authUser.ma_tai_khoan);
-    if (!acc) return { ok: false, error: 'Không tìm thấy tài khoản trong cơ sở dữ liệu.' };
-    if (!verifyPasswordAgainstHash(currentPassword, acc.mat_khau_hash)) {
-      return { ok: false, error: 'Mật khẩu hiện tại không đúng.' };
-    }
-
-    acc.mat_khau_hash = createSaltedPasswordHash(newPassword);
-    broadcastAndPersist(next, 'CHANGE_PASSWORD');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: 'Đã cập nhật mật khẩu mới thành công!',
-      },
-    });
-    return { ok: true };
-  },
-
-  toggleAccountLock: async (maTaiKhoan) => {
-    const { currentRole, authUser, authToken } = get();
-    if (currentRole !== 'Owner') {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: '[CHẶN BẢO MẬT 403] Chỉ Chủ nhà hàng được phép khóa hoặc mở khóa tài khoản nhân viên.',
-        },
-      });
-      return;
-    }
-    if (authUser?.ma_tai_khoan === maTaiKhoan) {
-      set({
-        lastBannerAlert: {
-          type: 'warning',
-          text: 'Không thể tự khóa tài khoản Chủ nhà hàng đang đăng nhập.',
-        },
-      });
-      return;
-    }
-
-    if (authToken) {
-      try {
-        await fetch(`/api/v1/accounts/${encodeURIComponent(maTaiKhoan)}/toggle-lock`, {
-          method: 'POST',
-          headers: authHeaders(authToken),
+      if (!socketClient) {
+        socketClient = io({
+          path: '/socket.io',
+          auth: { token: get().authToken },
+          transports: ['websocket', 'polling'],
+          reconnectionAttempts: 5,
         });
-      } catch {
-        // fallback local
+
+        socketClient.on('connect', () => {
+          set({ backendConnected: true });
+          socketClient?.emit('auth:refresh', { token: get().authToken });
+        });
+
+        socketClient.on(
+          'acrms:state_updated',
+          (payload: { snapshot: DatabaseSnapshot; tingAlert?: TingNotification | null }) => {
+            if (!payload?.snapshot?.tbl_ban) return;
+            if (payload.tingAlert) {
+              const alert = payload.tingAlert;
+              playKitchenTingSound();
+              set((state) => ({
+                snapshot: payload.snapshot,
+                tingNotifications: state.tingNotifications.some((n) => n.id === alert.id)
+                  ? state.tingNotifications
+                  : [alert, ...state.tingNotifications],
+                lastBannerAlert: {
+                  type: 'success',
+                  text: `🔔 TING! Bếp vừa hoàn thành món "${alert.ten_mon_an}" cho ${alert.ten_ban}!`,
+                },
+              }));
+            } else {
+              set({ snapshot: payload.snapshot });
+            }
+          },
+        );
+      } else {
+        socketClient.emit('auth:refresh', { token: get().authToken });
       }
-    }
+    },
 
-    const next = structuredClone(get().snapshot);
-    const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === maTaiKhoan);
-    if (!acc) return;
-    acc.trang_thai_khoa = !acc.trang_thai_khoa;
-    broadcastAndPersist(next, 'TOGGLE_ACCOUNT_LOCK');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: acc.trang_thai_khoa ? 'warning' : 'success',
-        text: acc.trang_thai_khoa
-          ? `Đã KHÓA tài khoản "${acc.ten_dang_nhap}" — tài khoản không thể đăng nhập.`
-          : `Đã MỞ KHÓA tài khoản "${acc.ten_dang_nhap}".`,
-      },
-    });
-  },
-
-  linkMemberToTableOrder: (maBan, maKhachHang) => {
-    const next = structuredClone(get().snapshot);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
-    const effectiveTableId = ban?.ma_ban_chinh || maBan;
-    const order = next.tbl_don_goi_mon.find(
-      (o) => o.ma_ban === effectiveTableId && o.trang_thai_order === 'DangPhucVu',
-    );
-    const kh = next.tbl_khach_hang.find((k) => k.ma_khach_hang === maKhachHang);
-    if (!order || !kh) return false;
-
-    order.ma_khach_hang = kh.ma_khach_hang;
-    order.loai_khach_phien = kh.loai_khach;
-    if (kh.loai_khach === 'VIP') {
-      order.vip_flag = true;
-    }
-    broadcastAndPersist(next, 'LINK_QR_MEMBER');
-    set({ snapshot: next });
-    return true;
-  },
-
-  resetAllDataToSeed: async () => {
-    const fresh = structuredClone(INITIAL_DATABASE_SNAPSHOT);
-    broadcastAndPersist(fresh, 'RESET_SEED');
-    try {
-      await fetch('/api/v1/reset', {
-        method: 'POST',
-        headers: authHeaders(get().authToken),
-      });
-    } catch {
-      // ignore if offline
-    }
-    set({
-      snapshot: fresh,
-      lastBannerAlert: {
-        type: 'success',
-        text: 'Đã khôi phục toàn bộ 27 bảng CSDL 3NF về dữ liệu mẫu ban đầu!',
-      },
-    });
-  },
-
-  // ── MOD-01: Thêm khu vực & bàn ──
-  addArea: (area) => {
-    const next = structuredClone(get().snapshot);
-    next.tbl_khu_vuc.push({ ...area, trang_thai: 'HoatDong' });
-    broadcastAndPersist(next, 'ADD_AREA');
-    set({
-      snapshot: next,
-      lastBannerAlert: { type: 'success', text: `Đã thêm khu vực sảnh mới: ${area.ten_khu_vuc}` },
-    });
-  },
-
-  addTable: (table) => {
-    const next = structuredClone(get().snapshot);
-    const qr = `QR-ACRMS-${table.ma_ban.replace(/[^A-Z0-9]/gi, '')}`;
-    next.tbl_ban.push({
-      ...table,
-      ma_qr_code: qr,
-      ma_ban_chinh: null,
-      trang_thai_ban: 'Trong',
-    });
-    broadcastAndPersist(next, 'ADD_TABLE');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã tạo ${table.ten_ban} kèm mã QR cố định: ${qr}`,
-      },
-    });
-  },
-
-  // ── UC-01: Đặt bàn trước & Ghi nhận tiền cọc vào Sổ quỹ Chủ ──
-  createReservation: (payload) => {
-    const next = structuredClone(get().snapshot);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === payload.ma_ban);
-    if (!ban || ban.trang_thai_ban !== 'Trong') {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: 'Bàn được chọn không ở trạng thái Bàn trống, vui lòng chọn bàn khác!',
-        },
-      });
-      return;
-    }
-
-    const maKh = `KH-${Date.now().toString().slice(-5)}`;
-    next.tbl_khach_hang.push({
-      ma_khach_hang: maKh,
-      ho_ten: payload.ho_ten,
-      so_dien_thoai: payload.so_dien_thoai,
-      email: null,
-      loai_khach: payload.loai_khach,
-      hang_the: payload.loai_khach === 'VIP' ? 'Gold' : 'Standard',
-      diem_tich_luy: 0,
-      ngay_tao: new Date().toISOString().slice(0, 19).replace('T', ' '),
-    });
-
-    if (payload.loai_khach === 'Doan') {
-      next.tbl_khach_doan.push({
-        ma_khach_hang: maKh,
-        ten_cong_ty: payload.ten_cong_ty || payload.ho_ten,
-        nguoi_dai_dien: payload.ho_ten,
-        ma_so_thue: payload.ma_so_thue || '0401999888',
-        dia_chi_cong_ty: payload.dia_chi_cong_ty || 'TP. Đà Nẵng',
-        email_nhan_hoa_don: 'ketoan@company.vn',
-        ghi_chu_hop_dong: payload.ghi_chu_tiec,
-      });
-    }
-
-    const maPhieu = `PDB-${Date.now().toString().slice(-4)}`;
-    next.tbl_phieu_dat_ban.unshift({
-      ma_phieu_dat: maPhieu,
-      ma_khach_hang: maKh,
-      ma_ban: payload.ma_ban,
-      thoi_gian_dat: new Date().toISOString().slice(0, 19).replace('T', ' '),
-      thoi_gian_den: payload.thoi_gian_den,
-      so_nguoi: payload.so_nguoi,
-      tien_dat_coc: payload.tien_dat_coc,
-      ghi_chu_tiec: payload.ghi_chu_tiec,
-      trang_thai_dat: 'DaNhan',
-    });
-
-    ban.trang_thai_ban = 'DaDat';
-
-    // Nếu có tiền đặt cọc trước → Tự động ghi bút toán ThuTienCoc vào Sổ quỹ Chủ (tbl_so_quy_dong_tien)
-    if (payload.tien_dat_coc > 0) {
-      const lastBalance =
-        next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 125000000;
-      next.tbl_so_quy_dong_tien.push({
-        ma_giao_dich_quy: `SQ-COC-${Date.now().toString().slice(-4)}`,
-        ngay_ghi_so: new Date().toISOString().slice(0, 19).replace('T', ' '),
-        loai_thu_chi: 'ThuTienCoc',
-        so_tien: payload.tien_dat_coc,
-        hinh_thuc_quy: 'TaiKhoanNganHang',
-        ma_chung_tu_goc: maPhieu,
-        so_du_quy_sau_gd: Number(lastBalance) + Number(payload.tien_dat_coc),
-        dien_giai: `Thu tiền đặt cọc giữ chỗ ${ban.ten_ban} của khách ${payload.ho_ten}`,
-      });
-    }
-
-    broadcastAndPersist(next, 'CREATE_RESERVATION');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã đặt trước ${ban.ten_ban} (Màu vàng)${payload.tien_dat_coc > 0 ? ` và đồng bộ tiền cọc ${payload.tien_dat_coc.toLocaleString()}đ vào Sổ quỹ Chủ` : ''}!`,
-      },
-    });
-  },
-
-  // ── UC-02: Mở bàn đón khách (Chọn đúng 1 trong 4 nhóm khách & Ghép bàn đoàn) ──
-  openTableSession: (payload) => {
-    const next = structuredClone(get().snapshot);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === payload.ma_ban);
-    if (!ban) return;
-
-    if (ban.trang_thai_ban === 'DangPhucVu' || ban.trang_thai_ban === 'ChoThanhToan') {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: `${ban.ten_ban} đang có phiên phục vụ mở, không thể mở trùng phiên!`,
-        },
-      });
-      return;
-    }
-
-    const maOrder = `ORD-${payload.ma_ban.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString().slice(-3)}`;
-    const isVip = payload.loai_khach === 'VIP' || ban.loai_ban === 'VIP';
-
-    next.tbl_don_goi_mon.push({
-      ma_order: maOrder,
-      ma_ban: payload.ma_ban,
-      ma_phieu_dat: payload.ma_phieu_dat || null,
-      ma_khach_hang: payload.ma_khach_hang || null,
-      ma_nhan_vien_phuc_vu: 'NV-PV01',
-      loai_khach_phien: payload.loai_khach,
-      vip_flag: isVip,
-      thoi_gian_mo_ban: new Date().toISOString().slice(0, 19).replace('T', ' '),
-      trang_thai_order: 'DangPhucVu',
-    });
-
-    ban.trang_thai_ban = 'DangPhucVu';
-
-    if (payload.ma_phieu_dat) {
-      const phieu = next.tbl_phieu_dat_ban.find((p) => p.ma_phieu_dat === payload.ma_phieu_dat);
-      if (phieu) phieu.trang_thai_dat = 'DaDen';
-    }
-
-    // Ghép các bàn phụ cho khách đoàn gom chung 1 hóa đơn tổng
-    if (payload.ghep_ban_phu_ids && payload.ghep_ban_phu_ids.length > 0) {
-      payload.ghep_ban_phu_ids.forEach((subId) => {
-        const subTable = next.tbl_ban.find((b) => b.ma_ban === subId);
-        if (subTable && subTable.ma_ban !== payload.ma_ban) {
-          subTable.ma_ban_chinh = payload.ma_ban;
-          subTable.trang_thai_ban = 'DangPhucVu';
-        }
-      });
-    }
-
-    broadcastAndPersist(next, 'OPEN_TABLE');
-    set({
-      snapshot: next,
-      selectedTableId: payload.ma_ban,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã mở phiên phục vụ ${maOrder} tại ${ban.ten_ban} (Nhóm khách: ${payload.loai_khach}${isVip ? ' • Gắn cờ ưu tiên VIP Flag' : ''})!`,
-      },
-    });
-  },
-
-  transferOrMergeTable: (maBanNguon, maBanDich, mode) => {
-    const result = applyTransferOrMergeTable(get().snapshot, maBanNguon, maBanDich, mode);
-    if (!result.ok) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: result.reason,
-        },
-      });
-      return;
-    }
-
-    broadcastAndPersist(result.snapshot, 'TRANSFER_OR_MERGE');
-    set({
-      snapshot: result.snapshot,
-      selectedTableId: result.selectedTableId,
-      lastBannerAlert: {
-        type: 'success',
-        text: result.message,
-      },
-    });
-  },
-
-  detachMergedTable: (childTableId) => {
-    const result = applyDetachMergedTable(get().snapshot, childTableId);
-    if (!result.ok) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: result.reason,
-        },
-      });
-      return result;
-    }
-
-    broadcastAndPersist(result.snapshot, 'DETACH_MERGED_TABLE');
-    set({
-      snapshot: result.snapshot,
-      selectedTableId:
-        result.kind === 'restored_with_items' ? result.detachedTableId : result.masterTableId,
-      lastBannerAlert: {
-        type: 'success',
-        text: result.message,
-      },
-    });
-    return result;
-  },
-
-  // ── UC-09: Nút DELETE giải phóng bàn sau khi khách thanh toán và dọn sạch ──
-  deleteReleaseTableSession: (maBan) => {
-    const current = get().snapshot;
-    const check = canReleaseTableWithDeleteButton(current, maBan);
-    if (!check.allowed) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: `[CHẶN NÚT DELETE - FR-02] ${check.reason}`,
-        },
-      });
-      return;
-    }
-
-    const next = structuredClone(current);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
-    if (!ban) return;
-
-    const activeOrder = next.tbl_don_goi_mon.find(
-      (o) => o.ma_ban === maBan && o.trang_thai_order !== 'DaGiaiPhong',
-    );
-    if (activeOrder) {
-      activeOrder.trang_thai_order = 'DaGiaiPhong';
-    }
-
-    // Giải phóng cả các bàn phụ ghép cùng bàn chính này
-    next.tbl_ban.forEach((b) => {
-      if (b.ma_ban === maBan || b.ma_ban_chinh === maBan) {
-        b.trang_thai_ban = 'Trong';
-        b.ma_ban_chinh = null;
+    setRole: (role) => {
+      // Chỉ giữ tương thích cho test / chuyển sang chế độ QR cô lập; không cho leo thang khi đang đăng nhập khác quyền
+      if (get().authUser && role !== 'GuestQR' && get().authUser?.role !== role) {
+        return;
       }
-    });
+      const currentTab = get().activeTab;
+      let nextTab: ActiveModuleTab = currentTab;
+      if (role === 'Manager' && currentTab === 'MOD-08-OWNER') nextTab = 'MOD-01-TABLES';
+      else if (role === 'Waitstaff') nextTab = 'MOD-01-TABLES';
+      else if (role === 'Kitchen') nextTab = 'MOD-05-KDS';
+      else if (role === 'Cashier') nextTab = 'MOD-06-CASHIER';
+      else if (role === 'HR') nextTab = 'MOD-07-HR';
+      else if (role === 'GuestQR') nextTab = 'MOD-09-QR';
 
-    broadcastAndPersist(next, 'DELETE_RELEASE_TABLE');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã dọn sạch và bấm DELETE giải phóng ${ban.ten_ban} về trạng thái Bàn trống (Xanh lá) sẵn sàng đón khách mới!`,
-      },
-    });
-  },
-
-  // ── UC-06: Cập nhật Còn món / Hết món Realtime ──
-  toggleDishAvailability: (maMonAn, nextState) => {
-    const next = structuredClone(get().snapshot);
-    const dish = next.tbl_mon_an.find((m) => m.ma_mon_an === maMonAn);
-    if (!dish) return;
-    dish.trang_thai_mon = nextState;
-    broadcastAndPersist(next, 'TOGGLE_DISH_STATUS');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: nextState === 'ConMon' ? 'success' : 'warning',
-        text: `Đồng bộ Realtime: Món "${dish.ten_mon_an}" đã chuyển sang trạng thái [${nextState}] trên cả App Phục vụ và Cổng Mobile QR!`,
-      },
-    });
-  },
-
-  addDishToMenu: (dish) => {
-    const next = structuredClone(get().snapshot);
-    const maMon = `MON-${Date.now().toString().slice(-4)}`;
-    next.tbl_mon_an.push({
-      ...dish,
-      ma_mon_an: maMon,
-    });
-    broadcastAndPersist(next, 'ADD_DISH');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã thêm món mới "${dish.ten_mon_an}" vào thực đơn Châu Á!`,
-      },
-    });
-  },
-
-  // ── UC-03 & UC-04: Gửi Order gọi món từ Phục vụ hoặc Mobile QR xuống Bếp KDS ──
-  submitOrderItems: (payload) => {
-    const next = structuredClone(get().snapshot);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === payload.ma_ban);
-    if (!ban) return;
-
-    const targetTableId = ban.ma_ban_chinh || ban.ma_ban;
-    let activeOrder = next.tbl_don_goi_mon.find(
-      (o) => o.ma_ban === targetTableId && o.trang_thai_order === 'DangPhucVu',
-    );
-
-    if (!activeOrder) {
       set({
-        lastBannerAlert: {
-          type: 'error',
-          text: 'Bàn chưa mở phiên phục vụ hoặc đã chốt Bill chờ thanh toán, không thể gửi thêm món!',
-        },
+        currentRole: role,
+        activeTab: nextTab,
+        qrLockedTableId: role === 'GuestQR' ? get().selectedTableId : null,
       });
-      return;
-    }
+    },
 
-    const existingItems = next.tbl_chi_tiet_don_goi.filter((i) => i.ma_order === activeOrder!.ma_order);
-    const nextLanGoi =
-      existingItems.length === 0 ? 1 : Math.max(...existingItems.map((i) => i.lan_goi)) + 1;
-
-    for (const item of payload.items) {
-      const mon = next.tbl_mon_an.find((m) => m.ma_mon_an === item.ma_mon_an);
-      if (!mon || mon.trang_thai_mon !== 'ConMon') {
+    setActiveTab: (tab) => {
+      const role = get().currentRole;
+      if (tab === 'MOD-08-OWNER' && role !== 'Owner') {
         set({
           lastBannerAlert: {
             type: 'error',
-            text: `Món "${mon?.ten_mon_an || item.ma_mon_an}" vừa hết nguyên liệu, vui lòng chọn món khác!`,
+            text: `[CHẶN BẢO MẬT 403 - FR-19] Tài khoản '${role}' bị ẨN HOÀN TOÀN Doanh thu, Sổ quỹ dòng tiền, Lãi/Lỗ và Giá vốn nhập kho! Chỉ Chủ nhà hàng (Owner) được phép truy cập.`,
           },
         });
         return;
       }
+      set({ activeTab: tab });
+    },
 
-      const maChiTiet = `CT-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5)}`;
-      const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    setSelectedTableId: (maBan) => {
+      if (get().qrLockedTableId && get().qrLockedTableId !== maBan) {
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: '[KHÓA CỨNG BÀN QR - FR-25] Giao diện khách hàng quét mã QR đã khóa cố định theo bàn, không được phép tự đổi sang bàn khác!',
+          },
+        });
+        return;
+      }
+      set({ selectedTableId: maBan });
+    },
 
-      const noteWithOrigin = ban.ma_ban_chinh
-        ? attachTableOriginTag(item.ghi_chu_mon, ban.ma_ban)
-        : item.ghi_chu_mon || null;
-
-      next.tbl_chi_tiet_don_goi.push({
-        ma_chi_tiet_order: maChiTiet,
-        ma_order: activeOrder.ma_order,
-        ma_mon_an: mon.ma_mon_an,
-        so_luong: item.so_luong,
-        don_gia_thoi_diem: mon.don_gia,
-        muc_do_cay_yc: item.muc_do_cay_yc,
-        ghi_chu_mon: noteWithOrigin,
-        lan_goi: nextLanGoi,
-        nguon_goi: payload.nguon_goi,
-        thoi_gian_goi: nowStr,
-        trang_thai_mon: 'ChoCheBien',
-      });
-
-      next.tbl_nhat_ky_bep.push({
-        ma_log_bep: `LOG-${maChiTiet}`,
-        ma_chi_tiet_order: maChiTiet,
-        ma_dau_bep: 'NV-BEP01',
-        thoi_gian_tiep_nhan: nowStr,
-        thoi_gian_bat_dau: null,
-        thoi_gian_hoan_thanh: null,
-        trang_thai_che_bien: 'ChoCheBien',
-      });
-    }
-
-    broadcastAndPersist(next, 'SUBMIT_ORDER_ITEMS');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã đẩy ${payload.items.length} món gọi (Lượt gọi #${nextLanGoi}) xuống màn hình Bếp KDS Realtime!`,
-      },
-    });
-  },
-
-  // ── FR-11: Hủy món khi Bếp chưa bấm 'Đang chế biến' ──
-  cancelOrderItemBeforeCooking: (maChiTietOrder) => {
-    const next = structuredClone(get().snapshot);
-    const item = next.tbl_chi_tiet_don_goi.find((i) => i.ma_chi_tiet_order === maChiTietOrder);
-    if (!item) return;
-
-    const check = canCancelOrderItem(item.trang_thai_mon);
-    if (!check.allowed) {
+    enterIsolatedQrMode: (maBan) => {
       set({
+        currentRole: 'GuestQR',
+        activeTab: 'MOD-09-QR',
+        selectedTableId: maBan,
+        qrLockedTableId: maBan,
+      });
+    },
+
+    exitIsolatedQrMode: () => {
+      set({
+        currentRole: get().authUser?.role ?? 'Waitstaff',
+        activeTab: 'MOD-01-TABLES',
+        qrLockedTableId: null,
+      });
+    },
+
+    clearAlert: () => set({ lastBannerAlert: null }),
+
+    dismissTingNotification: (id) =>
+      set((state) => ({
+        tingNotifications: state.tingNotifications.map((n) =>
+          n.id === id ? { ...n, da_doc: true } : n,
+        ),
+      })),
+
+    // ── Auth & Accounts ──
+    loginStaff: async (username, password) => {
+      try {
+        const res = await fetch('/api/v1/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const json = (await res.json()) as {
+            data?: { token: string; user: AuthUser };
+            error?: { message?: string };
+          };
+          if (res.ok && json.data?.user) {
+            const { token, user } = json.data;
+            saveAuthSession({ user, token });
+            set({
+              authUser: user,
+              authToken: token,
+              currentRole: user.role,
+              backendConnected: true,
+              lastBannerAlert: {
+                type: 'success',
+                text: `Xin chào ${user.ho_ten} — đã đăng nhập thành công!`,
+              },
+            });
+            await get().initRealtimeSync();
+            return { ok: true, user };
+          }
+          if (res.status >= 400 && res.status < 500) {
+            return { ok: false, error: json.error?.message || 'Đăng nhập không thành công.' };
+          }
+        }
+      } catch {
+        // Fallback cục bộ khi chạy riêng vite dev client
+      }
+
+      const localResult = authenticateStaffFromSnapshot(get().snapshot, username, password);
+      if (!localResult.ok) return { ok: false, error: localResult.message };
+
+      saveAuthSession({ user: localResult.user, token: null });
+      set({
+        authUser: localResult.user,
+        authToken: null,
+        currentRole: localResult.user.role,
         lastBannerAlert: {
-          type: 'error',
-          text: `[KHÓA HỦY MÓN - FR-11] ${check.reason}`,
+          type: 'success',
+          text: `Xin chào ${localResult.user.ho_ten} — đã đăng nhập thành công!`,
         },
       });
-      return;
-    }
+      return { ok: true, user: localResult.user };
+    },
 
-    item.trang_thai_mon = 'DaHuy';
-    broadcastAndPersist(next, 'CANCEL_ORDER_ITEM');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'warning',
-        text: 'Đã hủy món chưa chế biến và gỡ khỏi hàng đợi KDS Bếp!',
-      },
-    });
-  },
+    logoutStaff: () => {
+      saveAuthSession(null);
+      socketClient?.emit('auth:refresh', { token: null });
+      set({
+        authUser: null,
+        authToken: null,
+        currentRole: 'Waitstaff',
+        lastBannerAlert: {
+          type: 'success',
+          text: 'Đã đăng xuất khỏi phiên làm việc an toàn.',
+        },
+      });
+    },
 
-  markDishServedAtTable: (maChiTietOrder) => {
-    const next = structuredClone(get().snapshot);
-    const item = next.tbl_chi_tiet_don_goi.find((i) => i.ma_chi_tiet_order === maChiTietOrder);
-    if (!item || item.trang_thai_mon !== 'HoanThanh') return;
-    item.trang_thai_mon = 'DaPhucVu';
-    broadcastAndPersist(next, 'MARK_DISH_SERVED');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: 'Đã xác nhận bưng món phục vụ lên bàn thực khách!',
-      },
-    });
-  },
+    changeOwnPassword: async (currentPassword, newPassword, confirmPassword) => {
+      const authUser = get().authUser;
+      if (!authUser) return { ok: false, error: 'Bạn chưa đăng nhập.' };
 
-  // ── UC-05: Điều phối chế biến KDS & Tự động đẩy món Hoàn thành vào Bill + Trừ kho BOM + Chuông Ting ──
-  advanceKdsDishStatus: (maChiTietOrder, nextStatus) => {
-    const next = structuredClone(get().snapshot);
-    const item = next.tbl_chi_tiet_don_goi.find((i) => i.ma_chi_tiet_order === maChiTietOrder);
-    if (!item) return;
+      const validationErr = validateNewPassword(currentPassword, newPassword, confirmPassword);
+      if (validationErr) return { ok: false, error: validationErr };
 
-    const mon = next.tbl_mon_an.find((m) => m.ma_mon_an === item.ma_mon_an);
-    const order = next.tbl_don_goi_mon.find((o) => o.ma_order === item.ma_order);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === order?.ma_ban);
-    const log = next.tbl_nhat_ky_bep.find((l) => l.ma_chi_tiet_order === maChiTietOrder);
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
-
-    item.trang_thai_mon = nextStatus;
-
-    if (nextStatus === 'DangCheBien') {
-      if (log) {
-        log.thoi_gian_bat_dau = nowStr;
-        log.trang_thai_che_bien = 'DangCheBien';
+      const token = get().authToken;
+      if (token) {
+        try {
+          const res = await fetch('/api/v1/auth/change-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+            body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const json = (await res.json()) as { status?: string; error?: { message?: string } };
+            if (!res.ok) {
+              return { ok: false, error: json.error?.message || 'Không thể đổi mật khẩu.' };
+            }
+            set({
+              lastBannerAlert: { type: 'success', text: 'Đã cập nhật mật khẩu mới thành công!' },
+            });
+            return { ok: true };
+          }
+        } catch {
+          // fallback local
+        }
       }
-      broadcastAndPersist(next, 'KDS_START_COOKING');
+
+      const next = structuredClone(get().snapshot);
+      const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === authUser.ma_tai_khoan);
+      if (!acc) return { ok: false, error: 'Không tìm thấy tài khoản.' };
+      if (!verifyPasswordAgainstHash(currentPassword, acc.mat_khau_hash)) {
+        return { ok: false, error: 'Mật khẩu hiện tại không đúng.' };
+      }
+
+      acc.mat_khau_hash = createSaltedPasswordHash(newPassword);
+      saveLocalSnapshot(next);
       set({
         snapshot: next,
-        lastBannerAlert: {
-          type: 'warning',
-          text: `Đầu bếp đã nhận nấu món "${mon?.ten_mon_an}" (${ban?.ten_ban}) — Đã khóa quyền hủy món của Phục vụ!`,
-        },
+        lastBannerAlert: { type: 'success', text: 'Đã cập nhật mật khẩu mới thành công!' },
       });
-      return;
-    }
+      return { ok: true };
+    },
 
-    // Khi Đầu bếp bấm HOÀN THÀNH:
-    if (log) {
-      log.thoi_gian_hoan_thanh = nowStr;
-      log.trang_thai_che_bien = 'HoanThanh';
-    }
-
-    // 1. Tự động trừ tồn kho nguyên liệu theo bảng định mức BOM (tbl_dinh_muc_mon)
-    const boms = next.tbl_dinh_muc_mon.filter((b) => b.ma_mon_an === item.ma_mon_an);
-    boms.forEach((bom) => {
-      const nl = next.tbl_nguyen_lieu.find((n) => n.ma_nguyen_lieu === bom.ma_nguyen_lieu);
-      if (nl) {
-        const tieuHao =
-          Number(bom.dinh_luong_tieu_hao) *
-          Number(item.so_luong) *
-          (1 + Number(bom.ty_le_hao_hut || 0) / 100);
-        nl.so_luong_ton_kho = Math.max(0, Number((nl.so_luong_ton_kho - tieuHao).toFixed(3)));
-      }
-    });
-
-    // 2. Phát chuông báo TING cho Phục vụ bàn & Tự động nạp món vào danh sách tính tiền Bill
-    playKitchenTingSound();
-    const tingAlert: TingNotification = {
-      id: `TING-${Date.now()}`,
-      ma_ban: ban?.ma_ban || 'B-101',
-      ten_ban: ban?.ten_ban || 'Bàn ăn',
-      ten_mon_an: `${mon?.ten_mon_an || 'Món ăn'} (x${item.so_luong})`,
-      thoi_gian: nowStr.slice(11),
-      da_doc: false,
-    };
-
-    broadcastAndPersist(next, 'KDS_COMPLETE_DISH', tingAlert);
-    set((state) => ({
-      snapshot: next,
-      tingNotifications: [tingAlert, ...state.tingNotifications],
-      lastBannerAlert: {
-        type: 'success',
-        text: `🔔 TING! Bếp đã bấm HOÀN THÀNH món "${mon?.ten_mon_an}" (${ban?.ten_ban}) → Đã tự động trừ kho BOM và NẠP VÀO BILL TÍNH TIỀN!`,
-      },
-    }));
-  },
-
-  // ── UC-07: Kiểm tra Bill cùng khách tại bàn & Bấm Chốt Bill gửi Thu ngân ──
-  lockBillAndSendToCashier: (maBan) => {
-    const next = structuredClone(get().snapshot);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
-    if (!ban) return;
-    const targetTableId = ban.ma_ban_chinh || ban.ma_ban;
-
-    const order = next.tbl_don_goi_mon.find(
-      (o) => o.ma_ban === targetTableId && o.trang_thai_order === 'DangPhucVu',
-    );
-    if (!order) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: 'Không tìm thấy phiên phục vụ đang mở để chốt Bill!',
-        },
-      });
-      return;
-    }
-
-    const billCalc = calculateCompletedOrderBill(next, order.ma_order);
-    if (billCalc.completedItemsCount === 0) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: 'Chưa có món ăn nào được Bếp bấm Hoàn thành, không thể chốt Bill tính tiền!',
-        },
-      });
-      return;
-    }
-
-    // Hủy các món còn đang chờ chưa nấu nếu khách chốt bill
-    next.tbl_chi_tiet_don_goi.forEach((i) => {
-      if (i.ma_order === order.ma_order && i.trang_thai_mon === 'ChoCheBien') {
-        i.trang_thai_mon = 'DaHuy';
-      }
-    });
-
-    order.trang_thai_order = 'ChoThanhToan';
-    next.tbl_ban.forEach((b) => {
-      if (b.ma_ban === targetTableId || b.ma_ban_chinh === targetTableId) {
-        b.trang_thai_ban = 'ChoThanhToan';
-      }
-    });
-
-    const khachDoan = order.ma_khach_hang
-      ? next.tbl_khach_doan.find((kd) => kd.ma_khach_hang === order.ma_khach_hang)
-      : undefined;
-
-    const existingInvoice = next.tbl_hoa_don.find((h) => h.ma_order === order.ma_order);
-    if (!existingInvoice) {
-      next.tbl_hoa_don.unshift({
-        ma_hoa_don: `HD-${Date.now().toString().slice(-6)}`,
-        ma_order: order.ma_order,
-        ma_khach_hang: order.ma_khach_hang,
-        ma_thu_ngan: 'NV-TN01',
-        ngay_lap_hoa_don: new Date().toISOString().slice(0, 19).replace('T', ' '),
-        tong_tien_mon: billCalc.tongTienMonHoanThanh,
-        tien_giam_gia: billCalc.tienGiamGia,
-        tien_coc_tru: billCalc.tienCocTru,
-        tien_thue_vat: billCalc.tienThueVat,
-        tong_tien_phai_tra: billCalc.tongTienPhaiTra,
-        xuat_vat: Boolean(khachDoan),
-        ma_so_thue_vat: khachDoan?.ma_so_thue || null,
-        ten_cong_ty_vat: khachDoan?.ten_cong_ty || null,
-        trang_thai_tt: 'ChoThanhToan',
-      });
-    }
-
-    broadcastAndPersist(next, 'LOCK_BILL_TO_CASHIER');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã kiểm tra cùng khách và CHỐT BILL bàn ${ban.ten_ban} (Màu cam) chuyển sang quầy Thu ngân ở chế độ CHỈ ĐỌC (Read-Only)!`,
-      },
-    });
-  },
-
-  // ── FR-17: Chốt chặn Thu ngân cố sửa/xóa món ──
-  attemptIllegalCashierModification: () => {
-    const check = verifyRbacPermission('Cashier', 'MODIFY_INVOICE_ITEMS');
-    set({
-      lastBannerAlert: {
-        type: 'error',
-        text: check.message || 'Khóa cứng quyền sửa món tại quầy Thu ngân!',
-      },
-    });
-  },
-
-  // ── UC-08: Thu ngân thanh toán hóa đơn Read-Only, xuất VAT & Ghi ThuHoaDon vào Sổ quỹ Chủ ──
-  processReadOnlyInvoicePayment: (payload) => {
-    const next = structuredClone(get().snapshot);
-    const hoaDon = next.tbl_hoa_don.find((h) => h.ma_hoa_don === payload.ma_hoa_don);
-    if (!hoaDon || hoaDon.trang_thai_tt === 'DaThanhToan') return;
-
-    if (payload.so_tien_nhan < hoaDon.tong_tien_phai_tra) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: 'Số tiền khách đưa nhỏ hơn tổng tiền phải trả trên hóa đơn!',
-        },
-      });
-      return;
-    }
-
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const tienThoi = Math.max(0, payload.so_tien_nhan - hoaDon.tong_tien_phai_tra);
-    const maGD = `GD-${Date.now().toString().slice(-6)}`;
-
-    hoaDon.trang_thai_tt = 'DaThanhToan';
-    hoaDon.xuat_vat = payload.xuat_vat;
-    if (payload.ma_so_thue_vat) hoaDon.ma_so_thue_vat = payload.ma_so_thue_vat;
-    if (payload.ten_cong_ty_vat) hoaDon.ten_cong_ty_vat = payload.ten_cong_ty_vat;
-
-    next.tbl_giao_dich_thanh_toan.unshift({
-      ma_giao_dich: maGD,
-      ma_hoa_don: hoaDon.ma_hoa_don,
-      phuong_thuc: payload.phuong_thuc,
-      so_tien_nhan: payload.so_tien_nhan,
-      tien_thoi: tienThoi,
-      ma_tham_chieu_nh:
-        payload.phuong_thuc === 'TienMat' ? null : `VIETQR-${Date.now().toString().slice(-5)}`,
-      thoi_gian_giao_dich: nowStr,
-    });
-
-    const order = next.tbl_don_goi_mon.find((o) => o.ma_order === hoaDon.ma_order);
-    if (order) {
-      order.trang_thai_order = 'DaThanhToan';
-    }
-
-    // Tích điểm thưởng cho khách hàng (1 điểm / 10.000đ)
-    if (hoaDon.ma_khach_hang) {
-      const kh = next.tbl_khach_hang.find((k) => k.ma_khach_hang === hoaDon.ma_khach_hang);
-      if (kh && kh.loai_khach !== 'VangLai') {
-        kh.diem_tich_luy += Math.floor(hoaDon.tong_tien_phai_tra / 10000);
-      }
-    }
-
-    // Tự động ghi bút toán ThuHoaDon vào Sổ quỹ dòng tiền của Chủ nhà hàng
-    const lastBalance =
-      next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 125000000;
-    next.tbl_so_quy_dong_tien.push({
-      ma_giao_dich_quy: `SQ-HD-${Date.now().toString().slice(-5)}`,
-      ngay_ghi_so: nowStr,
-      loai_thu_chi: 'ThuHoaDon',
-      so_tien: hoaDon.tong_tien_phai_tra,
-      hinh_thuc_quy: payload.phuong_thuc === 'TienMat' ? 'TienMat' : 'TaiKhoanNganHang',
-      ma_chung_tu_goc: maGD,
-      so_du_quy_sau_gd: Number(lastBalance) + Number(hoaDon.tong_tien_phai_tra),
-      dien_giai: `Thu tiền hóa đơn ${hoaDon.ma_hoa_don} (${payload.phuong_thuc})${payload.xuat_vat ? ` • Đã xuất HĐ đỏ VAT MST ${hoaDon.ma_so_thue_vat}` : ''}`,
-    });
-
-    broadcastAndPersist(next, 'PAY_INVOICE');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Thanh toán thành công ${hoaDon.ma_hoa_don}! Tiền đã ghi vào Sổ quỹ Chủ. Lưu ý: Bàn vẫn giữ trạng thái chờ Phục vụ dọn sạch và bấm nút DELETE!`,
-      },
-    });
-  },
-
-  // ── UC-10: Phân công ca làm việc chi tiết (Ca nào – Giờ nào – Khu vực nào) ──
-  assignStaffShift: (payload) => {
-    const next = structuredClone(get().snapshot);
-    const conflictLeave = next.tbl_don_nghi_phep.find(
-      (np) =>
-        np.ma_nhan_vien === payload.ma_nhan_vien &&
-        np.ngay_nghi === payload.ngay_lam_viec &&
-        np.ma_ca_nghi === payload.ma_ca &&
-        np.trang_thai_duyet === 'DaDuyet',
-    );
-    if (conflictLeave) {
-      set({
-        lastBannerAlert: {
-          type: 'error',
-          text: 'Nhân viên này đã có đơn nghỉ phép được duyệt trong ca và ngày đã chọn!',
-        },
-      });
-      return;
-    }
-
-    next.tbl_phan_cong_ca.unshift({
-      ma_phan_cong: `PC-${Date.now().toString().slice(-5)}`,
-      ma_nhan_vien: payload.ma_nhan_vien,
-      ma_ca: payload.ma_ca,
-      ngay_lam_viec: payload.ngay_lam_viec,
-      ma_khu_vuc_truc: payload.ma_khu_vuc_truc,
-      gio_check_in: null,
-      gio_check_out: null,
-      trang_thai_ca: 'ChuaTruc',
-    });
-
-    broadcastAndPersist(next, 'ASSIGN_SHIFT');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: 'Đã lưu lịch phân công ca làm việc (Hiển thị rõ Ca nào – Giờ nào – Khu vực nào)!',
-      },
-    });
-  },
-
-  // ── UC-11: Tạo & Duyệt đơn nghỉ phép theo 3 trạng thái (Đã – Đang – Sắp nghỉ) ──
-  submitLeaveRequest: (payload) => {
-    const next = structuredClone(get().snapshot);
-    const trangThaiNghi = classifyLeaveThreeState(payload.ngay_nghi);
-
-    next.tbl_don_nghi_phep.unshift({
-      ma_don_nghi: `NP-${Date.now().toString().slice(-4)}`,
-      ma_nhan_vien: payload.ma_nhan_vien,
-      ngay_nghi: payload.ngay_nghi,
-      ma_ca_nghi: payload.ma_ca_nghi,
-      ly_do: payload.ly_do,
-      ma_nv_thay_ca: payload.ma_nv_thay_ca || null,
-      trang_thai_duyet: 'ChoDuyet',
-      trang_thai_nghi: trangThaiNghi,
-    });
-
-    broadcastAndPersist(next, 'SUBMIT_LEAVE');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã tạo đơn xin nghỉ phép (Nhóm trạng thái: ${trangThaiNghi}) chờ Quản lý/HR phê duyệt!`,
-      },
-    });
-  },
-
-  approveOrRejectLeave: (maDonNghi, decision) => {
-    const next = structuredClone(get().snapshot);
-    const don = next.tbl_don_nghi_phep.find((d) => d.ma_don_nghi === maDonNghi);
-    if (!don) return;
-
-    don.trang_thai_duyet = decision;
-    don.trang_thai_nghi = classifyLeaveThreeState(don.ngay_nghi);
-
-    // Nếu phê duyệt và có người trực thay ca → Tự động cập nhật lịch phân ca
-    if (decision === 'DaDuyet' && don.ma_nv_thay_ca) {
-      const existingShift = next.tbl_phan_cong_ca.find(
-        (pc) =>
-          pc.ma_nhan_vien === don.ma_nhan_vien &&
-          pc.ngay_lam_viec === don.ngay_nghi &&
-          pc.ma_ca === don.ma_ca_nghi,
+    toggleAccountLock: async (maTaiKhoan) => {
+      const target = get().snapshot.tbl_tai_khoan.find((t) => t.ma_tai_khoan === maTaiKhoan);
+      const nextLock = target ? !target.trang_thai_khoa : true;
+      await runApiOrLocal(
+        `/api/v1/accounts/${encodeURIComponent(maTaiKhoan)}/toggle-lock`,
+        'POST',
+        {},
+        (s, actor) => mutateUpdateAccount(s, actor, maTaiKhoan, { trang_thai_khoa: nextLock }),
+        { bannerType: nextLock ? 'warning' : 'success' },
       );
-      if (existingShift) {
-        existingShift.ma_nhan_vien = don.ma_nv_thay_ca;
-      } else {
-        next.tbl_phan_cong_ca.unshift({
-          ma_phan_cong: `PC-THAY-${Date.now().toString().slice(-4)}`,
-          ma_nhan_vien: don.ma_nv_thay_ca,
-          ma_ca: don.ma_ca_nghi,
-          ngay_lam_viec: don.ngay_nghi,
-          ma_khu_vuc_truc: 'KV-T1',
-          gio_check_in: null,
-          gio_check_out: null,
-          trang_thai_ca: 'ChuaTruc',
-        });
+    },
+
+    createAccount: (payload) =>
+      runApiOrLocal('/api/v1/accounts', 'POST', payload, (s, actor) =>
+        mutateCreateAccount(s, actor, payload),
+      ),
+
+    updateAccount: (maTaiKhoan, payload) =>
+      runApiOrLocal(
+        `/api/v1/accounts/${encodeURIComponent(maTaiKhoan)}`,
+        'PATCH',
+        payload,
+        (s, actor) => mutateUpdateAccount(s, actor, maTaiKhoan, payload),
+      ),
+
+    linkMemberToTableOrder: async (maBan, maKhachHang) => {
+      const res = await runApiOrLocal(
+        `/api/v1/orders/${encodeURIComponent(maBan)}/link-member`,
+        'POST',
+        { ma_khach_hang: maKhachHang },
+        (s, actor) => mutateLinkMemberToTableOrder(s, actor, maBan, maKhachHang),
+        { forceGuestQr: !get().authUser },
+      );
+      return res.ok;
+    },
+
+    resetAllDataToSeed: async () => {
+      if (typeof window !== 'undefined') {
+        try {
+          const res = await fetch('/api/v1/reset', {
+            method: 'POST',
+            headers: authHeaders(get().authToken),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as { data?: DatabaseSnapshot };
+            if (json.data) {
+              set({
+                snapshot: json.data,
+                lastBannerAlert: {
+                  type: 'success',
+                  text: 'Đã khôi phục toàn bộ 27 bảng CSDL 3NF về dữ liệu mẫu ban đầu!',
+                },
+              });
+              return;
+            }
+          } else if (res.status === 401 || res.status === 403) {
+            const json = (await res.json()) as { error?: { message?: string } };
+            set({
+              lastBannerAlert: {
+                type: 'error',
+                text: json.error?.message || 'Chỉ Chủ nhà hàng được phép khôi phục dữ liệu mẫu.',
+              },
+            });
+            return;
+          }
+        } catch {
+          // offline fallback
+        }
       }
-    }
+      const fresh = createLiveSeedSnapshot(getLocalTodayIso());
+      saveLocalSnapshot(fresh);
+      set({
+        snapshot: fresh,
+        lastBannerAlert: {
+          type: 'success',
+          text: 'Đã khôi phục toàn bộ 27 bảng CSDL 3NF về dữ liệu mẫu ban đầu!',
+        },
+      });
+    },
 
-    broadcastAndPersist(next, 'DECIDE_LEAVE');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: decision === 'DaDuyet' ? 'success' : 'warning',
-        text:
-          decision === 'DaDuyet'
-            ? `Đã PHÊ DUYỆT đơn nghỉ ${don.ma_don_nghi} và tự động gán nhân viên trực thay ca vào lịch trực!`
-            : `Đã TỪ CHỐI đơn nghỉ phép ${don.ma_don_nghi}.`,
-      },
-    });
-  },
+    // ── MOD-01 ──
+    addArea: (area) =>
+      runApiOrLocal('/api/v1/areas', 'POST', area, (s, actor) => mutateAddArea(s, actor, area)),
 
-  toggleShiftCheckInOut: (maPhanCong) => {
-    const next = structuredClone(get().snapshot);
-    const pc = next.tbl_phan_cong_ca.find((p) => p.ma_phan_cong === maPhanCong);
-    if (!pc) return;
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    updateArea: (maKhuVuc, payload) =>
+      runApiOrLocal(
+        `/api/v1/areas/${encodeURIComponent(maKhuVuc)}`,
+        'PATCH',
+        payload,
+        (s, actor) => mutateUpdateArea(s, actor, maKhuVuc, payload),
+      ),
 
-    if (!pc.gio_check_in) {
-      pc.gio_check_in = nowStr;
-      pc.trang_thai_ca = 'DangTruc';
-    } else if (!pc.gio_check_out) {
-      pc.gio_check_out = nowStr;
-      pc.trang_thai_ca = 'HoanThanh';
-    }
+    deleteArea: (maKhuVuc) =>
+      runApiOrLocal(
+        `/api/v1/areas/${encodeURIComponent(maKhuVuc)}`,
+        'DELETE',
+        undefined,
+        (s, actor) => mutateDeleteArea(s, actor, maKhuVuc),
+      ),
 
-    broadcastAndPersist(next, 'CHECK_IN_OUT');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã ghi nhận chấm công ca trực ${pc.ma_phan_cong} lúc ${nowStr.slice(11)}!`,
-      },
-    });
-  },
+    addTable: (table) =>
+      runApiOrLocal('/api/v1/tables', 'POST', table, (s, actor) => mutateAddTable(s, actor, table)),
 
-  // ── UC-12: Lập phiếu nhập kho nguyên liệu & Đồng bộ Sổ quỹ Chủ (Độc quyền Owner) ──
-  createWarehouseImportOrder: (payload) => {
-    const roleCheck = verifyRbacPermission(get().currentRole, 'IMPORT_INVENTORY');
-    if (!roleCheck.allowed) {
+    updateTable: (maBan, payload) =>
+      runApiOrLocal(`/api/v1/tables/${encodeURIComponent(maBan)}`, 'PATCH', payload, (s, actor) =>
+        mutateUpdateTable(s, actor, maBan, payload),
+      ),
+
+    deleteTable: (maBan) =>
+      runApiOrLocal(`/api/v1/tables/${encodeURIComponent(maBan)}`, 'DELETE', undefined, (s, actor) =>
+        mutateDeleteTable(s, actor, maBan),
+      ),
+
+    createReservation: (payload) =>
+      runApiOrLocal('/api/v1/reservations', 'POST', payload, (s, actor) =>
+        mutateCreateReservation(s, actor, payload),
+      ),
+
+    cancelReservation: (maPhieuDat, refundDeposit = false) =>
+      runApiOrLocal(
+        `/api/v1/reservations/${encodeURIComponent(maPhieuDat)}/cancel`,
+        'POST',
+        { refundDeposit },
+        (s, actor) => mutateCancelReservation(s, actor, maPhieuDat, { refundDeposit }),
+        { bannerType: 'warning' },
+      ),
+
+    openTableSession: (payload) =>
+      runApiOrLocal(
+        `/api/v1/tables/${encodeURIComponent(payload.ma_ban)}/open`,
+        'POST',
+        payload,
+        (s, actor) => mutateOpenTableSession(s, actor, payload),
+        {
+          onSuccess: () => {
+            set({ selectedTableId: payload.ma_ban });
+          },
+        },
+      ),
+
+    transferOrMergeTable: (maBanNguon, maBanDich, mode) =>
+      runApiOrLocal<{ selectedTableId: string }>(
+        '/api/v1/tables/transfer-or-merge',
+        'POST',
+        { maBanNguon, maBanDich, mode },
+        (s, actor) => mutateTransferOrMergeTable(s, actor, maBanNguon, maBanDich, mode),
+        {
+          onSuccess: (data) => {
+            if (data?.selectedTableId) set({ selectedTableId: data.selectedTableId });
+          },
+        },
+      ),
+
+    detachMergedTable: async (childTableId) => {
+      const res = await runApiOrLocal<{ selectedTableId: string; newOrderId: string | null }>(
+        `/api/v1/tables/${encodeURIComponent(childTableId)}/detach`,
+        'POST',
+        {},
+        (s, actor) => mutateDetachMergedTable(s, actor, childTableId),
+        {
+          onSuccess: (data) => {
+            if (data?.selectedTableId) set({ selectedTableId: data.selectedTableId });
+          },
+        },
+      );
+      if (!res.ok) {
+        return { ok: false, reason: res.error || 'Không thể tách bàn.' };
+      }
+      return {
+        ok: true,
+        kind: res.data?.newOrderId ? 'restored_with_items' : 'returned_empty',
+        snapshot: get().snapshot,
+        masterTableId: res.data?.selectedTableId || '',
+        detachedTableId: childTableId,
+        newOrderId: res.data?.newOrderId ?? null,
+        restoredItemCount: 0,
+        restoredUnitsCount: 0,
+        message: res.message || 'Đã tách bàn thành công!',
+      };
+    },
+
+    deleteReleaseTableSession: (maBan) =>
+      runApiOrLocal(
+        `/api/v1/tables/${encodeURIComponent(maBan)}/delete-session`,
+        'POST',
+        {},
+        (s, actor) => mutateDeleteReleaseTableSession(s, actor, maBan),
+      ),
+
+    // ── MOD-02 ──
+    upsertCustomer: (payload) =>
+      runApiOrLocal(
+        payload.ma_khach_hang
+          ? `/api/v1/customers/${encodeURIComponent(payload.ma_khach_hang)}`
+          : '/api/v1/customers',
+        payload.ma_khach_hang ? 'PATCH' : 'POST',
+        payload,
+        (s, actor) => mutateUpsertCustomer(s, actor, payload),
+      ),
+
+    // ── MOD-03 ──
+    upsertCategory: (payload) =>
+      runApiOrLocal(
+        payload.ma_danh_muc
+          ? `/api/v1/categories/${encodeURIComponent(payload.ma_danh_muc)}`
+          : '/api/v1/categories',
+        payload.ma_danh_muc ? 'PATCH' : 'POST',
+        payload,
+        (s, actor) => mutateUpsertCategory(s, actor, payload),
+      ),
+
+    toggleDishAvailability: (maMonAn, nextState) =>
+      runApiOrLocal(
+        `/api/v1/menu/dishes/${encodeURIComponent(maMonAn)}/availability`,
+        'PATCH',
+        { trang_thai_mon: nextState },
+        (s, actor) => mutateToggleDishAvailability(s, actor, maMonAn, nextState),
+        { bannerType: nextState === 'ConMon' ? 'success' : 'warning' },
+      ),
+
+    addDishToMenu: (dish) =>
+      runApiOrLocal('/api/v1/menu/dishes', 'POST', dish, (s, actor) =>
+        mutateAddDishToMenu(s, actor, dish),
+      ),
+
+    updateDish: (maMonAn, payload) =>
+      runApiOrLocal(
+        `/api/v1/menu/dishes/${encodeURIComponent(maMonAn)}`,
+        'PATCH',
+        payload,
+        (s, actor) => mutateUpdateDish(s, actor, maMonAn, payload),
+      ),
+
+    setDishBom: (maMonAn, items) =>
+      runApiOrLocal(
+        `/api/v1/menu/dishes/${encodeURIComponent(maMonAn)}/bom`,
+        'PUT',
+        { items },
+        (s, actor) => mutateSetDishBom(s, actor, maMonAn, items),
+      ),
+
+    setComboComponents: (maCombo, components) =>
+      runApiOrLocal(
+        `/api/v1/menu/combos/${encodeURIComponent(maCombo)}/items`,
+        'PUT',
+        { components },
+        (s, actor) => mutateSetComboComponents(s, actor, maCombo, components),
+      ),
+
+    // ── MOD-04 & MOD-09 ──
+    submitOrderItems: (payload) =>
+      runApiOrLocal(
+        `/api/v1/orders/${encodeURIComponent(payload.ma_ban)}/items`,
+        'POST',
+        payload,
+        (s, actor) => mutateSubmitOrderItems(s, actor, payload),
+        { forceGuestQr: payload.nguon_goi === 'MobileQR' && !get().authUser },
+      ),
+
+    cancelOrderItemBeforeCooking: (maChiTietOrder) =>
+      runApiOrLocal(
+        `/api/v1/orders/items/${encodeURIComponent(maChiTietOrder)}`,
+        'DELETE',
+        undefined,
+        (s, actor) => mutateCancelOrderItemBeforeCooking(s, actor, maChiTietOrder),
+        { bannerType: 'warning' },
+      ),
+
+    markDishServedAtTable: (maChiTietOrder) =>
+      runApiOrLocal(
+        `/api/v1/orders/items/${encodeURIComponent(maChiTietOrder)}/served`,
+        'PATCH',
+        {},
+        (s, actor) => mutateMarkDishServedAtTable(s, actor, maChiTietOrder),
+      ),
+
+    lockBillAndSendToCashier: (maBan) =>
+      runApiOrLocal(
+        `/api/v1/orders/${encodeURIComponent(maBan)}/lock-bill`,
+        'POST',
+        {},
+        (s, actor) => mutateLockBillAndSendToCashier(s, actor, maBan),
+      ),
+
+    // ── MOD-05 ──
+    advanceKdsDishStatus: (maChiTietOrder, nextStatus) =>
+      runApiOrLocal(
+        `/api/v1/kds/items/${encodeURIComponent(maChiTietOrder)}/status`,
+        'PATCH',
+        { nextStatus },
+        (s, actor) => mutateAdvanceKdsDishStatus(s, actor, maChiTietOrder, nextStatus),
+        { bannerType: nextStatus === 'DangCheBien' ? 'warning' : 'success' },
+      ),
+
+    // ── MOD-06 ──
+    attemptIllegalCashierModification: async () => {
+      if (typeof window !== 'undefined' && get().authToken) {
+        try {
+          const res = await fetch('/api/v1/orders/ORD-READONLY/modify-items', {
+            method: 'POST',
+            headers: authHeaders(get().authToken),
+          });
+          if (res.status === 403) {
+            const json = (await res.json()) as { error?: { message?: string } };
+            set({
+              lastBannerAlert: {
+                type: 'error',
+                text: json.error?.message || 'Khóa cứng quyền sửa món tại quầy Thu ngân (HTTP 403)!',
+              },
+            });
+            return;
+          }
+        } catch {
+          // fallback local
+        }
+      }
+      const check = verifyRbacPermission('Cashier', 'MODIFY_INVOICE_ITEMS');
       set({
         lastBannerAlert: {
           type: 'error',
-          text: roleCheck.message!,
+          text: check.message || 'Khóa cứng quyền sửa món tại quầy Thu ngân!',
         },
       });
-      return;
-    }
+    },
 
-    const next = structuredClone(get().snapshot);
-    const nl = next.tbl_nguyen_lieu.find((n) => n.ma_nguyen_lieu === payload.ma_nguyen_lieu);
-    const ncc = next.tbl_nha_cung_cap.find((c) => c.ma_nha_cung_cap === payload.ma_nha_cung_cap);
-    if (!nl || !ncc) return;
+    processReadOnlyInvoicePayment: (payload) =>
+      runApiOrLocal(
+        `/api/v1/invoices/${encodeURIComponent(payload.ma_hoa_don)}/pay`,
+        'POST',
+        payload,
+        (s, actor) => mutateProcessInvoicePayment(s, actor, payload),
+      ),
 
-    const tongTienHang = Math.round(payload.so_luong_nhap * payload.don_gia_nhap);
-    const tienDaTT = Math.min(tongTienHang, Math.max(0, payload.tien_da_thanh_toan));
-    const tienNoLai = Math.max(0, tongTienHang - tienDaTT);
-    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const maPN = `PN-${Date.now().toString().slice(-5)}`;
+    // ── MOD-07 ──
+    upsertStaff: (payload) =>
+      runApiOrLocal(
+        payload.ma_nhan_vien
+          ? `/api/v1/hr/staff/${encodeURIComponent(payload.ma_nhan_vien)}`
+          : '/api/v1/hr/staff',
+        payload.ma_nhan_vien ? 'PATCH' : 'POST',
+        payload,
+        (s, actor) => mutateUpsertStaff(s, actor, payload),
+      ),
 
-    next.tbl_phieu_nhap_hang.unshift({
-      ma_phieu_nhap: maPN,
-      ma_nha_cung_cap: ncc.ma_nha_cung_cap,
-      ma_nguoi_nhan: 'NV-OWNER',
-      ngay_nhap: nowStr,
-      tong_tien_hang: tongTienHang,
-      tien_da_thanh_toan: tienDaTT,
-      tien_no_lai: tienNoLai,
-      nguoi_giao_hang: ncc.nguoi_lien_he,
-    });
+    upsertShiftDefinition: (payload) =>
+      runApiOrLocal(
+        '/api/v1/hr/shift-definitions',
+        'POST',
+        payload,
+        (s, actor) => mutateUpsertShiftDefinition(s, actor, payload),
+      ),
 
-    next.tbl_chi_tiet_phieu_nhap.unshift({
-      ma_chi_tiet_nhap: `CTPN-${Date.now().toString().slice(-5)}`,
-      ma_phieu_nhap: maPN,
-      ma_nguyen_lieu: nl.ma_nguyen_lieu,
-      so_luong_nhap: payload.so_luong_nhap,
-      don_gia_nhap: payload.don_gia_nhap,
-      thanh_tien: tongTienHang,
-      han_su_dung_lo: payload.han_su_dung_lo,
-    });
+    assignStaffShift: (payload) =>
+      runApiOrLocal('/api/v1/hr/shifts', 'POST', payload, (s, actor) =>
+        mutateAssignStaffShift(s, actor, payload),
+      ),
 
-    // Cộng tồn kho & tính lại đơn giá bình quân gia quyền
-    const oldQty = Number(nl.so_luong_ton_kho);
-    const oldPrice = Number(nl.don_gia_nhap_bq);
-    const newQty = Number((oldQty + payload.so_luong_nhap).toFixed(3));
-    nl.don_gia_nhap_bq =
-      newQty > 0
-        ? Math.round((oldQty * oldPrice + payload.so_luong_nhap * payload.don_gia_nhap) / newQty)
-        : payload.don_gia_nhap;
-    nl.so_luong_ton_kho = newQty;
-    nl.han_su_dung = payload.han_su_dung_lo;
+    submitLeaveRequest: (payload) =>
+      runApiOrLocal<{ ma_don_nghi: string }>('/api/v1/hr/leaves', 'POST', payload, (s, actor) =>
+        mutateSubmitLeaveRequest(s, actor, payload),
+      ),
 
-    // Cập nhật công nợ Nhà cung cấp
-    ncc.cong_no_hien_tai = Number(ncc.cong_no_hien_tai) + tienNoLai;
+    approveOrRejectLeave: (maDonNghi, decision) =>
+      runApiOrLocal(
+        `/api/v1/hr/leaves/${encodeURIComponent(maDonNghi)}/decide`,
+        'PATCH',
+        { decision },
+        (s, actor) => mutateDecideLeaveRequest(s, actor, maDonNghi, decision),
+        { bannerType: decision === 'DaDuyet' ? 'success' : 'warning' },
+      ),
 
-    // Tự động ghi bút toán ChiNhapHang vào Sổ quỹ Chủ nhà hàng
-    if (tienDaTT > 0) {
-      const lastBalance =
-        next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 125000000;
-      next.tbl_so_quy_dong_tien.push({
-        ma_giao_dich_quy: `SQ-NHAP-${Date.now().toString().slice(-4)}`,
-        ngay_ghi_so: nowStr,
-        loai_thu_chi: 'ChiNhapHang',
-        so_tien: tienDaTT,
-        hinh_thuc_quy: payload.hinh_thuc_quy,
-        ma_chung_tu_goc: maPN,
-        so_du_quy_sau_gd: Number(lastBalance) - tienDaTT,
-        dien_giai: `Chi nhập kho ${payload.so_luong_nhap} ${nl.don_vi_tinh} ${nl.ten_nguyen_lieu} (${ncc.ten_nha_cung_cap})`,
-      });
-    }
+    toggleShiftCheckInOut: (maPhanCong) =>
+      runApiOrLocal(
+        `/api/v1/hr/shifts/${encodeURIComponent(maPhanCong)}/check-in-out`,
+        'POST',
+        {},
+        (s, actor) => mutateToggleShiftCheckInOut(s, actor, maPhanCong),
+      ),
 
-    broadcastAndPersist(next, 'CREATE_IMPORT_ORDER');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã duyệt phiếu nhập kho ${maPN}: Cộng +${payload.so_luong_nhap} ${nl.don_vi_tinh} "${nl.ten_nguyen_lieu}", ghi ChiNhapHang vào Sổ quỹ Chủ!`,
-      },
-    });
-  },
+    settleMonthlyPayroll: (thangNam, hinhThucQuy = 'TaiKhoanNganHang') =>
+      runApiOrLocal(
+        '/api/v1/hr/payroll/settle',
+        'POST',
+        { thang_nam: thangNam, hinh_thuc_quy: hinhThucQuy },
+        (s, actor) =>
+          mutateSettleMonthlyPayroll(s, actor, { thang_nam: thangNam, hinh_thuc_quy: hinhThucQuy }),
+      ),
 
-  // ── MOD-09: Khách gửi yêu cầu hỗ trợ từ Cổng Mobile QR ──
-  sendGuestQrSupportRequest: (maBan, loaiYeuCau, ghiChu) => {
-    const next = structuredClone(get().snapshot);
-    const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
-    next.tbl_yeu_cau_khach_hang.unshift({
-      ma_yeu_cau: `YC-${Date.now().toString().slice(-4)}`,
-      ma_ban: maBan,
-      loai_yeu_cau: loaiYeuCau,
-      ghi_chu_yeu_cau: ghiChu || `Khách tại ${ban?.ten_ban || maBan} bấm nút gọi hỗ trợ qua QR`,
-      thoi_gian_gui: new Date().toISOString().slice(0, 19).replace('T', ' '),
-      trang_thai_xu_ly: 'ChoXuLy',
-    });
+    // ── MOD-08 ──
+    createWarehouseImportOrder: (payload) =>
+      runApiOrLocal('/api/v1/owner/imports', 'POST', payload, (s, actor) =>
+        mutateCreateWarehouseImportOrder(s, actor, payload),
+      ),
 
-    broadcastAndPersist(next, 'GUEST_QR_SUPPORT');
-    set({
-      snapshot: next,
-      lastBannerAlert: {
-        type: 'success',
-        text: `Đã gửi yêu cầu [${loaiYeuCau}] từ bàn ${ban?.ten_ban || maBan} tới thiết bị Nhân viên phục vụ!`,
-      },
-    });
-  },
+    paySupplierDebt: (payload) =>
+      runApiOrLocal(
+        `/api/v1/owner/suppliers/${encodeURIComponent(payload.ma_nha_cung_cap)}/pay-debt`,
+        'POST',
+        payload,
+        (s, actor) => mutatePaySupplierDebt(s, actor, payload),
+      ),
 
-  resolveGuestQrRequest: (maYeuCau) => {
-    const next = structuredClone(get().snapshot);
-    const yc = next.tbl_yeu_cau_khach_hang.find((y) => y.ma_yeu_cau === maYeuCau);
-    if (!yc) return;
-    yc.trang_thai_xu_ly = 'DaHoanTat';
-    broadcastAndPersist(next, 'RESOLVE_QR_SUPPORT');
-    set({ snapshot: next });
-  },
-}));
+    adjustInventoryStock: (payload) =>
+      runApiOrLocal('/api/v1/owner/inventory/adjust', 'POST', payload, (s, actor) =>
+        mutateAdjustInventoryStock(s, actor, payload),
+      ),
+
+    recordCashflowEntry: (payload) =>
+      runApiOrLocal('/api/v1/owner/cashflow', 'POST', payload, (s, actor) =>
+        mutateRecordCashflowEntry(s, actor, payload),
+      ),
+
+    // ── MOD-09 ──
+    sendGuestQrSupportRequest: (maBan, loaiYeuCau, ghiChu) =>
+      runApiOrLocal(
+        `/api/v1/qr/${encodeURIComponent(maBan)}/requests`,
+        'POST',
+        { loai_yeu_cau: loaiYeuCau, ghi_chu_yeu_cau: ghiChu },
+        (s, actor) => mutateSendGuestQrSupportRequest(s, actor, maBan, loaiYeuCau, ghiChu),
+        { forceGuestQr: true },
+      ),
+
+    resolveGuestQrRequest: (maYeuCau) =>
+      runApiOrLocal(
+        `/api/v1/qr/requests/${encodeURIComponent(maYeuCau)}/resolve`,
+        'PATCH',
+        {},
+        (s, actor) => mutateResolveGuestQrRequest(s, actor, maYeuCau),
+      ),
+  };
+});

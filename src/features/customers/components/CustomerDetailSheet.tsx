@@ -1,7 +1,18 @@
-import { Building2, CalendarCheck, Crown, FileText, Mail, MapPin, Phone, Receipt } from 'lucide-react';
+import {
+  Building2,
+  CalendarCheck,
+  Crown,
+  FileText,
+  Mail,
+  MapPin,
+  Pencil,
+  Phone,
+  Receipt,
+} from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatClock, formatDateVi, formatNumber, formatVnd } from '@/lib/format';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Avatar } from '@/components/ui/Misc';
 import { Sheet } from '@/components/ui/Overlay';
 import { CustomerGroupBadge } from '@/components/domain/badges';
@@ -15,11 +26,18 @@ import type { EnrichedCustomerRow } from '../useCustomersData';
 
 interface CustomerDetailSheetProps {
   record: EnrichedCustomerRow | null;
+  canEdit?: boolean;
+  onEdit?: (record: EnrichedCustomerRow) => void;
   onClose: () => void;
 }
 
 /** Ngăn kéo bên phải hiển thị hồ sơ chi tiết khách hàng, quy tắc chiết khấu, VAT đoàn và lịch sử dùng bữa/đặt bàn. */
-export function CustomerDetailSheet({ record, onClose }: CustomerDetailSheetProps) {
+export function CustomerDetailSheet({
+  record,
+  canEdit = false,
+  onEdit,
+  onClose,
+}: CustomerDetailSheetProps) {
   if (!record) return null;
 
   const { customer, corporate, reservations, orders, totalDeposit } = record;
@@ -55,6 +73,19 @@ export function CustomerDetailSheet({ record, onClose }: CustomerDetailSheetProp
               {formatNumber(customer.diem_tich_luy)} điểm
             </span>
           </div>
+
+          {canEdit && onEdit && (
+            <div className="mt-3 flex justify-end">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Pencil size={13} />}
+                onClick={() => onEdit(record)}
+              >
+                Chỉnh sửa hồ sơ
+              </Button>
+            </div>
+          )}
 
           <dl className="mt-3 grid grid-cols-1 gap-2 border-t border-line pt-3 text-xs sm:grid-cols-2">
             <div className="flex items-center gap-2 text-ink-soft">

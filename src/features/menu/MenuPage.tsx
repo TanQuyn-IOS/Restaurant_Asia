@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
+  FolderPlus,
   Lock,
   Package,
   Plus,
@@ -10,7 +11,7 @@ import {
 } from 'lucide-react';
 import { CUISINE_META, ROLE_META } from '@/lib/labels';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
-import type { CuisineSchool } from '@/types/database';
+import type { CuisineSchool, MonAn } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
@@ -18,6 +19,8 @@ import { Input } from '@/components/ui/Form';
 import { PageBody, PageHeader } from '@/components/ui/PageHeader';
 import { Segmented } from '@/components/ui/Tabs';
 import { AddDishModal } from './components/AddDishModal';
+import { CategoryFormModal, EditDishModal } from './components/EditDishModal';
+import { DishBomComboModal } from './components/DishBomComboModal';
 import { MenuDishTable } from './components/MenuDishTable';
 import {
   canAddMenuDish,
@@ -31,8 +34,13 @@ const CUISINE_ORDER: CuisineSchool[] = ['VietNam', 'TrungHoa', 'NhatBan', 'HanQu
 
 export function MenuPage() {
   const currentRole = useRestaurantStore((s) => s.currentRole);
+  const snapshot = useRestaurantStore((s) => s.snapshot);
   const toggleDishAvailability = useRestaurantStore((s) => s.toggleDishAvailability);
   const addDishToMenu = useRestaurantStore((s) => s.addDishToMenu);
+  const updateDish = useRestaurantStore((s) => s.updateDish);
+  const setDishBom = useRestaurantStore((s) => s.setDishBom);
+  const setComboComponents = useRestaurantStore((s) => s.setComboComponents);
+  const upsertCategory = useRestaurantStore((s) => s.upsertCategory);
 
   const { rows, categories, stats, filterCounts } = useMenuData();
 
@@ -40,6 +48,9 @@ export function MenuPage() {
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const [editingDish, setEditingDish] = useState<MonAn | null>(null);
+  const [bomDish, setBomDish] = useState<MonAn | null>(null);
 
   const allowAdd = canAddMenuDish(currentRole);
   const allowToggle = canToggleDishAvailability(currentRole);
@@ -82,19 +93,30 @@ export function MenuPage() {
         description="Quản trị món ăn theo 5 trường phái ẩm thực Châu Á, gói Combo đoàn, định mức trừ kho BOM tự động và đồng bộ Còn/Hết món tức thì lên App phục vụ & Cổng QR."
         actions={
           <div className="flex flex-col items-end gap-1">
-            <Button
-              variant="primary"
-              icon={<Plus size={16} />}
-              disabled={!allowAdd}
-              title={addDisabledReason}
-              onClick={() => setAddOpen(true)}
-            >
-              Thêm món
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                icon={<FolderPlus size={16} />}
+                disabled={!allowAdd}
+                title={addDisabledReason}
+                onClick={() => setCategoryOpen(true)}
+              >
+                Thêm danh mục
+              </Button>
+              <Button
+                variant="primary"
+                icon={<Plus size={16} />}
+                disabled={!allowAdd}
+                title={addDisabledReason}
+                onClick={() => setAddOpen(true)}
+              >
+                Thêm món
+              </Button>
+            </div>
             {!allowAdd && (
               <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
                 <Lock size={12} aria-hidden />
-                Chỉ Chủ / Quản lý được thêm món
+                Chỉ Chủ / Quản lý được thêm/sửa thực đơn
               </span>
             )}
           </div>
@@ -184,6 +206,7 @@ export function MenuPage() {
           rows={filteredRows}
           expandedId={expandedId}
           allowToggle={allowToggle}
+          allowEdit={allowAdd}
           toggleDisabledReason={toggleDisabledReason}
           hasActiveFilters={filter !== 'ALL' || Boolean(query)}
           onToggleExpand={handleToggleRow}
@@ -192,6 +215,8 @@ export function MenuPage() {
             setQuery('');
           }}
           onChangeStatus={toggleDishAvailability}
+          onEditDish={setEditingDish}
+          onEditBomOrCombo={setBomDish}
         />
 
         <CardFooter>
@@ -212,6 +237,32 @@ export function MenuPage() {
         onClose={() => setAddOpen(false)}
         categories={categories}
         onSubmit={addDishToMenu}
+      />
+
+      <CategoryFormModal
+        open={categoryOpen}
+        onClose={() => setCategoryOpen(false)}
+        onSave={upsertCategory}
+      />
+
+      <EditDishModal
+        open={Boolean(editingDish)}
+        onClose={() => setEditingDish(null)}
+        dish={editingDish}
+        categories={categories}
+        onSave={updateDish}
+      />
+
+      <DishBomComboModal
+        open={Boolean(bomDish)}
+        onClose={() => setBomDish(null)}
+        dish={bomDish}
+        allDishes={snapshot.tbl_mon_an}
+        ingredients={snapshot.tbl_nguyen_lieu}
+        bomRows={snapshot.tbl_dinh_muc_mon}
+        comboRows={snapshot.tbl_chi_tiet_combo}
+        onSaveBom={setDishBom}
+        onSaveCombo={setComboComponents}
       />
     </PageBody>
   );

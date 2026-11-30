@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Banknote,
   CheckCircle2,
@@ -24,6 +24,8 @@ import { VietQrModal } from './VietQrModal';
 
 interface PaymentCheckoutSectionProps {
   item: CashierInvoiceItem;
+  amountOverride?: number;
+  redeemPoints?: number;
   currentRole: RoleCode;
   canConfirm: boolean;
   onConfirmPayment: (payload: {
@@ -33,6 +35,7 @@ interface PaymentCheckoutSectionProps {
     xuat_vat: boolean;
     ma_so_thue_vat?: string;
     ten_cong_ty_vat?: string;
+    diem_su_dung?: number;
   }) => void;
 }
 
@@ -50,15 +53,29 @@ const PAYMENT_OPTIONS: {
 /** Khu vực chọn phương thức thanh toán, xuất hóa đơn đỏ VAT & trạng thái sau khi thanh toán. */
 export function PaymentCheckoutSection({
   item,
+  amountOverride,
+  redeemPoints = 0,
   currentRole,
   canConfirm,
   onConfirmPayment,
 }: PaymentCheckoutSectionProps) {
-  const amountDue = item.invoice.tong_tien_phai_tra;
+  const amountDue = amountOverride ?? item.invoice.tong_tien_phai_tra;
   const isPaid = item.invoice.trang_thai_tt === 'DaThanhToan';
 
   const [payMethod, setPayMethod] = useState<PaymentMethodType>('TienMat');
   const [cashInput, setCashInput] = useState<string>(String(amountDue));
+  const [cashManuallyEdited, setCashManuallyEdited] = useState(false);
+
+  useEffect(() => {
+    setCashManuallyEdited(false);
+    setCashInput(String(amountDue));
+  }, [redeemPoints]);
+
+  useEffect(() => {
+    if (!cashManuallyEdited) {
+      setCashInput(String(amountDue));
+    }
+  }, [amountDue, cashManuallyEdited]);
   const [issueVat, setIssueVat] = useState<boolean>(
     Boolean(item.invoice.xuat_vat || item.khachDoan),
   );
@@ -108,6 +125,7 @@ export function PaymentCheckoutSection({
       xuat_vat: issueVat,
       ma_so_thue_vat: issueVat ? vatTaxCode.trim() : undefined,
       ten_cong_ty_vat: issueVat ? vatCompany.trim() : undefined,
+      diem_su_dung: redeemPoints > 0 ? redeemPoints : undefined,
     });
     setQrModalOpen(false);
   };
@@ -204,7 +222,10 @@ export function PaymentCheckoutSection({
                 inputMode="numeric"
                 className="num"
                 value={cashInput}
-                onChange={(e) => setCashInput(e.target.value.replace(/[^\d]/g, ''))}
+                onChange={(e) => {
+                  setCashManuallyEdited(true);
+                  setCashInput(e.target.value.replace(/[^\d]/g, ''));
+                }}
                 placeholder="Nhập số tiền khách đưa"
               />
             )}
@@ -216,7 +237,10 @@ export function PaymentCheckoutSection({
                 key={amount}
                 selected={parsedCash === amount}
                 disabled={!canConfirm}
-                onClick={() => setCashInput(String(amount))}
+                onClick={() => {
+                  setCashManuallyEdited(idx !== 0);
+                  setCashInput(String(amount));
+                }}
                 className="num"
               >
                 {idx === 0 ? `Đúng số tiền (${formatVnd(amount)})` : formatVnd(amount)}

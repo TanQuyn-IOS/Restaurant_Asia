@@ -316,7 +316,7 @@ export function useQrSession(maBanParam: string | undefined) {
       }
       setCheckedMember(res.member);
       if (table && canSubmitOrder) {
-        linkMemberToTableOrder(table.ma_ban, res.member.ma_khach_hang);
+        void linkMemberToTableOrder(table.ma_ban, res.member.ma_khach_hang);
         showToast(
           'success',
           `Chào ${res.member.ho_ten} (${res.member.hang_the}) — đã áp dụng ưu đãi cho bàn!`,

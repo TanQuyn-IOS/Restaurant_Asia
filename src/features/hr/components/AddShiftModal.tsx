@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarPlus, Check } from 'lucide-react';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, Select } from '@/components/ui/Form';
@@ -40,13 +40,13 @@ export function AddShiftModal({ open, defaultDate, onClose }: AddShiftModalProps
 
   const [staffId, setStaffId] = useState(activeStaff[0]?.ma_nhan_vien ?? '');
   const [shiftId, setShiftId] = useState(shifts[0]?.ma_ca ?? '');
-  const [workDate, setWorkDate] = useState(defaultDate || DEMO_TODAY);
+  const [workDate, setWorkDate] = useState(defaultDate || getTodayIso());
   const [zoneId, setZoneId] = useState(zones[0]?.ma_khu_vuc ?? '');
   const [errors, setErrors] = useState<ShiftFormErrors>({});
 
   useEffect(() => {
     if (!open) return;
-    setWorkDate(defaultDate || DEMO_TODAY);
+    setWorkDate(defaultDate || getTodayIso());
     setErrors({});
     if (!staffId && activeStaff[0]) setStaffId(activeStaff[0].ma_nhan_vien);
     if (!shiftId && shifts[0]) setShiftId(shifts[0].ma_ca);

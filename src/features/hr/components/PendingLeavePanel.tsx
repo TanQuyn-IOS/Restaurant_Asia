@@ -1,4 +1,4 @@
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { formatDateVi } from '@/lib/format';
 import { LEAVE_STATE_META } from '@/lib/labels';
 import { classifyLeaveThreeState } from '@/store/useRestaurantStore';
@@ -39,7 +39,7 @@ export function PendingLeavePanel({
     );
   }
 
-  const threeState = classifyLeaveThreeState(selectedPending.ngay_nghi, DEMO_TODAY);
+  const threeState = classifyLeaveThreeState(selectedPending.ngay_nghi, getTodayIso());
   const shift = shiftMap.get(selectedPending.ma_ca_nghi);
   const leavingStaff = staffMap.get(selectedPending.ma_nhan_vien);
   const replacementStaff = selectedPending.ma_nv_thay_ca

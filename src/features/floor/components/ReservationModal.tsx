@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarPlus, Check, Wallet } from 'lucide-react';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { formatVnd } from '@/lib/format';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
 import type { CustomerGroupType } from '@/types/database';
@@ -41,7 +41,7 @@ export function ReservationModal({
   const [soDienThoai, setSoDienThoai] = useState('');
   const [loaiKhach, setLoaiKhach] = useState<CustomerGroupType>('Doan');
   const [maBan, setMaBan] = useState('');
-  const [ngayDen, setNgayDen] = useState(DEMO_TODAY);
+  const [ngayDen, setNgayDen] = useState(getTodayIso());
   const [gioDen, setGioDen] = useState('19:30');
   const [soNguoi, setSoNguoi] = useState(8);
   const [tienDatCoc, setTienDatCoc] = useState(1000000);
@@ -57,7 +57,7 @@ export function ReservationModal({
     setSoDienThoai('');
     setLoaiKhach('Doan');
     setMaBan(emptyTables[0]?.ma_ban ?? '');
-    setNgayDen(DEMO_TODAY);
+    setNgayDen(getTodayIso());
     setGioDen('19:30');
     setSoNguoi(8);
     setTienDatCoc(1000000);

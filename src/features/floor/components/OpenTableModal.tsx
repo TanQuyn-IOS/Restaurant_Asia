@@ -169,7 +169,7 @@ export function OpenTableModal({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canOperate) return;
     if (!tableId) {
@@ -179,13 +179,13 @@ export function OpenTableModal({
 
     const fallbackCustomer =
       group === 'VangLai'
-        ? 'KH-VL01'
+        ? (snapshot.tbl_khach_hang.find((k) => k.loai_khach === 'VangLai')?.ma_khach_hang ?? null)
         : customerId ||
           linkedReservation?.ma_khach_hang ||
           snapshot.tbl_khach_hang.find((k) => k.loai_khach === group)?.ma_khach_hang ||
           null;
 
-    openTableSession({
+    const openRes = await openTableSession({
       ma_ban: tableId,
       loai_khach: group,
       ma_khach_hang: fallbackCustomer,
@@ -193,8 +193,13 @@ export function OpenTableModal({
       ghep_ban_phu_ids: mergeIds,
     });
 
+    if (!openRes.ok) {
+      setError(openRes.error || 'Không thể mở bàn, vui lòng kiểm tra lại.');
+      return;
+    }
+
     if (group === 'Doan' && selectedComboId && comboQty > 0) {
-      submitOrderItems({
+      await submitOrderItems({
         ma_ban: tableId,
         nguon_goi: 'Waitstaff',
         items: [

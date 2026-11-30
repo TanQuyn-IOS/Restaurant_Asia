@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CalendarOff, Check, XCircle } from 'lucide-react';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { LEAVE_STATE_META } from '@/lib/labels';
 import { classifyLeaveThreeState, useRestaurantStore } from '@/store/useRestaurantStore';
 import { Button } from '@/components/ui/Button';
@@ -48,10 +48,11 @@ export function ApproveLeaveModal({
     [staff],
   );
 
+  const todayIso = getTodayIso();
   const [mode, setMode] = useState<ModalMode>('approve');
   const [selectedPendingId, setSelectedPendingId] = useState('');
   const [staffId, setStaffId] = useState('NV-PV02');
-  const [leaveDate, setLeaveDate] = useState('2026-11-26');
+  const [leaveDate, setLeaveDate] = useState(todayIso);
   const [shiftId, setShiftId] = useState('CA-CHIEU');
   const [reason, setReason] = useState('Khám sức khỏe / nghỉ ốm');
   const [replaceId, setReplaceId] = useState('NV-PV01');
@@ -82,7 +83,7 @@ export function ApproveLeaveModal({
   const staffMap = useMemo(() => new Map(staff.map((n) => [n.ma_nhan_vien, n])), [staff]);
   const shiftMap = useMemo(() => new Map(shifts.map((c) => [c.ma_ca, c])), [shifts]);
 
-  const handleCreateSubmit = (e: FormEvent) => {
+  const handleCreateSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const nextErrors: CreateLeaveErrors = {};
     const trimmedReason = reason.trim();
@@ -111,7 +112,7 @@ export function ApproveLeaveModal({
       return;
     }
 
-    submitLeaveRequest({
+    const createdRes = await submitLeaveRequest({
       ma_nhan_vien: staffId,
       ngay_nghi: leaveDate,
       ma_ca_nghi: shiftId,
@@ -119,16 +120,13 @@ export function ApproveLeaveModal({
       ma_nv_thay_ca: replaceId,
     });
 
-    if (approveImmediately) {
-      const created = useRestaurantStore.getState().snapshot.tbl_don_nghi_phep[0];
-      if (created && created.ma_nhan_vien === staffId && created.ngay_nghi === leaveDate) {
-        approveOrRejectLeave(created.ma_don_nghi, 'DaDuyet');
-      }
+    if (approveImmediately && createdRes.ok && createdRes.data?.ma_don_nghi) {
+      await approveOrRejectLeave(createdRes.data.ma_don_nghi, 'DaDuyet');
     }
     onClose();
   };
 
-  const previewThreeState = leaveDate ? classifyLeaveThreeState(leaveDate, DEMO_TODAY) : null;
+  const previewThreeState = leaveDate ? classifyLeaveThreeState(leaveDate, todayIso) : null;
 
   return (
     <Modal

@@ -10,7 +10,7 @@ import {
 import { cn } from '@/lib/cn';
 import { formatVnd } from '@/lib/format';
 import { CUISINE_META } from '@/lib/labels';
-import type { DishAvailability } from '@/types/database';
+import type { DishAvailability, MonAn } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Form';
@@ -23,11 +23,14 @@ interface MenuDishTableProps {
   rows: EnrichedDishRow[];
   expandedId: string | null;
   allowToggle: boolean;
+  allowEdit?: boolean;
   toggleDisabledReason?: string;
   hasActiveFilters: boolean;
   onToggleExpand: (maMonAn: string) => void;
   onResetFilters: () => void;
   onChangeStatus: (maMonAn: string, nextState: DishAvailability) => void;
+  onEditDish?: (dish: MonAn) => void;
+  onEditBomOrCombo?: (dish: MonAn) => void;
 }
 
 /** Bảng danh sách món ăn có dòng mở rộng hiển thị định mức BOM hoặc thành phần gói Combo. */
@@ -35,11 +38,14 @@ export function MenuDishTable({
   rows,
   expandedId,
   allowToggle,
+  allowEdit = false,
   toggleDisabledReason,
   hasActiveFilters,
   onToggleExpand,
   onResetFilters,
   onChangeStatus,
+  onEditDish,
+  onEditBomOrCombo,
 }: MenuDishTableProps) {
   if (rows.length === 0) {
     return (
@@ -208,7 +214,10 @@ export function MenuDishTable({
                     <DishDetailPanel
                       row={row}
                       canToggle={allowToggle}
+                      canEdit={allowEdit}
                       onChangeStatus={onChangeStatus}
+                      onEditDish={onEditDish}
+                      onEditBomOrCombo={onEditBomOrCombo}
                     />
                   </td>
                 </tr>

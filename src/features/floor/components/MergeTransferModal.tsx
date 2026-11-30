@@ -224,7 +224,7 @@ export function MergeTransferModal({
     return { units, totalAmount };
   }, [childItemsToRestore]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canOperate) return;
 
@@ -233,7 +233,7 @@ export function MergeTransferModal({
         setError('Vui lòng chọn bàn phụ cần tách.');
         return;
       }
-      const outcome = detachMergedTable(targetId);
+      const outcome = await detachMergedTable(targetId);
       if (!outcome.ok) {
         setError(outcome.reason);
         return;
@@ -251,7 +251,11 @@ export function MergeTransferModal({
       return;
     }
 
-    transferOrMergeTable(sourceId, targetId, mode);
+    const res = await transferOrMergeTable(sourceId, targetId, mode);
+    if (!res.ok) {
+      setError(res.error || 'Không thể thực hiện thao tác.');
+      return;
+    }
     onClose();
   };
 

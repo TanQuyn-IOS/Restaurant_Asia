@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { Activity, CreditCard, PieChart as PieIcon, ShieldCheck, TrendingUp, Users } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { cn } from '@/lib/cn';
-import { formatVnd, formatVndCompact } from '@/lib/format';
+import { getCurrentMonthIso, getTodayIso } from '@/lib/clock';
+import { formatDateVi, formatVnd, formatVndCompact } from '@/lib/format';
 import { CUISINE_META } from '@/lib/labels';
 import { useRestaurantStore, verifyRbacPermission } from '@/store/useRestaurantStore';
 import { Card, CardBody, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
@@ -37,14 +38,16 @@ export function RevenuePage() {
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const snapshot = useRestaurantStore((s) => s.snapshot);
 
+  const todayIso = getTodayIso();
+  const currentMonth = getCurrentMonthIso();
   const [scope, setScope] = useState<'month' | 'today'>('month');
   const [zoneFilter, setZoneFilter] = useState<string>('ALL');
 
   const accessCheck = verifyRbacPermission(currentRole, 'VIEW_CASHFLOW');
 
   const analytics = useMemo(
-    () => calculateRevenueAnalytics(snapshot, zoneFilter, scope),
-    [snapshot, zoneFilter, scope],
+    () => calculateRevenueAnalytics(snapshot, zoneFilter, scope, todayIso),
+    [snapshot, zoneFilter, scope, todayIso],
   );
 
   if (!accessCheck.allowed) {
@@ -117,8 +120,8 @@ export function RevenuePage() {
                 onChange={(e) => setScope(e.target.value as 'month' | 'today')}
                 className="h-9 w-36 text-xs"
               >
-                <option value="month">Tháng 11/2026</option>
-                <option value="today">Phiên 24/11</option>
+                <option value="month">Tháng {currentMonth.slice(5)}/{currentMonth.slice(0, 4)}</option>
+                <option value="today">Hôm nay ({formatDateVi(todayIso)})</option>
               </Select>
             }
           />

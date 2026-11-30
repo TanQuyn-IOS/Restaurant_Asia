@@ -3,6 +3,7 @@ import { Boxes, Check, Package, Plus, ShieldAlert, Wallet } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatDateVi, formatVnd, formatVndCompact } from '@/lib/format';
 import { useRestaurantStore, verifyRbacPermission } from '@/store/useRestaurantStore';
+import type { NguyenLieu } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
@@ -10,6 +11,7 @@ import { Select } from '@/components/ui/Form';
 import { EmptyState, Table, Td, Th, Tr } from '@/components/ui/Misc';
 import { PageBody, PageHeader } from '@/components/ui/PageHeader';
 import { CreateImportOrderModal } from './components/CreateImportOrderModal';
+import { AdjustInventoryModal, PaySupplierDebtModal } from './components/InventoryActionModals';
 import { OwnerGuardCard } from './components/OwnerGuardCard';
 import { SupplierBalanceCard } from './components/SupplierBalanceCard';
 import { enrichInventoryItems, type IngredientCategory } from './financeHelpers';
@@ -19,10 +21,14 @@ type StockStatusFilter = 'ALL' | 'LOW' | 'OK';
 export function InventoryPage() {
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const snapshot = useRestaurantStore((s) => s.snapshot);
+  const paySupplierDebt = useRestaurantStore((s) => s.paySupplierDebt);
+  const adjustInventoryStock = useRestaurantStore((s) => s.adjustInventoryStock);
 
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | IngredientCategory>('ALL');
   const [statusFilter, setStatusFilter] = useState<StockStatusFilter>('ALL');
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [payDebtOpen, setPayDebtOpen] = useState(false);
+  const [adjustingIngredient, setAdjustingIngredient] = useState<NguyenLieu | null>(null);
   const [selectedIngredientId, setSelectedIngredientId] = useState<string | null>(null);
 
   const viewCheck = verifyRbacPermission(currentRole, 'VIEW_CASHFLOW');
@@ -245,6 +251,14 @@ export function InventoryPage() {
                               Đủ mức
                             </Badge>
                           )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!importCheck.allowed}
+                            onClick={() => setAdjustingIngredient(item)}
+                          >
+                            Kiểm kê
+                          </Button>
                         </div>
                       </Td>
                     </Tr>
@@ -268,6 +282,8 @@ export function InventoryPage() {
           suppliers={snapshot.tbl_nha_cung_cap}
           totalSupplierDebt={kpis.totalSupplierDebt}
           latestReceiptBySupplier={latestReceiptBySupplier}
+          canPay={importCheck.allowed}
+          onOpenPayDebt={() => setPayDebtOpen(true)}
         />
       </div>
 
@@ -275,6 +291,20 @@ export function InventoryPage() {
         open={importModalOpen}
         initialIngredientId={selectedIngredientId}
         onClose={() => setImportModalOpen(false)}
+      />
+
+      <PaySupplierDebtModal
+        open={payDebtOpen}
+        onClose={() => setPayDebtOpen(false)}
+        suppliers={snapshot.tbl_nha_cung_cap}
+        onSubmit={paySupplierDebt}
+      />
+
+      <AdjustInventoryModal
+        open={Boolean(adjustingIngredient)}
+        onClose={() => setAdjustingIngredient(null)}
+        ingredient={adjustingIngredient}
+        onSubmit={adjustInventoryStock}
       />
     </PageBody>
   );

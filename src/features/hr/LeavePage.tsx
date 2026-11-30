@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, Calendar, Check, Plus, ShieldCheck, Users } from 'lucide-react';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import { formatDateVi } from '@/lib/format';
 import { classifyLeaveThreeState, useRestaurantStore } from '@/store/useRestaurantStore';
 import type { LeaveThreeState } from '@/types/database';
@@ -19,6 +19,7 @@ export function LeavePage() {
   const leaves = useRestaurantStore((s) => s.snapshot.tbl_don_nghi_phep);
   const approveOrRejectLeave = useRestaurantStore((s) => s.approveOrRejectLeave);
 
+  const todayIso = getTodayIso();
   const [activeTab, setActiveTab] = useState<LeaveThreeState>('DangNghi');
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'approve' | 'create'>('approve');
@@ -34,10 +35,10 @@ export function LeavePage() {
       SapNghi: [],
     };
     for (const d of leaves) {
-      byState[classifyLeaveThreeState(d.ngay_nghi, DEMO_TODAY)].push(d);
+      byState[classifyLeaveThreeState(d.ngay_nghi, todayIso)].push(d);
     }
     return byState;
-  }, [leaves]);
+  }, [leaves, todayIso]);
 
   const metrics = useMemo(() => {
     const activeNonRejected = leaves.filter((d) => d.trang_thai_duyet !== 'TuChoi');
@@ -117,7 +118,7 @@ export function LeavePage() {
                 <span className="t-metric-sm text-ink">
                   {String(metrics.todayCount).padStart(2, '0')}
                 </span>
-                <span className="text-xs text-ink-muted">nhân sự ({formatDateVi(DEMO_TODAY)})</span>
+                <span className="text-xs text-ink-muted">nhân sự ({formatDateVi(todayIso)})</span>
               </p>
             </div>
           </div>
@@ -201,7 +202,7 @@ export function LeavePage() {
               />
               <div>
                 <p className="text-sm font-medium text-st-booked-ink">
-                  Có {metrics.todayCount} nhân sự đang nghỉ phép hôm nay ({formatDateVi(DEMO_TODAY)})
+                  Có {metrics.todayCount} nhân sự đang nghỉ phép hôm nay ({formatDateVi(todayIso)})
                 </p>
                 <p className="mt-0.5 text-xs text-st-booked-ink">
                   {metrics.allTodayCovered
@@ -234,7 +235,7 @@ export function LeavePage() {
         <CardFooter className="flex-wrap text-xs text-ink-muted">
           <span>
             Mốc phân loại 3 trạng thái:{' '}
-            <strong className="num font-medium text-ink">{formatDateVi(DEMO_TODAY)}</strong>
+            <strong className="num font-medium text-ink">{formatDateVi(todayIso)}</strong>
           </span>
           <span className="num">
             Tổng {leaves.length} đơn · {metrics.pendingCount} chờ duyệt

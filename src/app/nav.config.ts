@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { DatabaseSnapshot, RoleCode } from '@/types/database';
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 
 const STAFF: RoleCode[] = ['Owner', 'Manager', 'Waitstaff', 'Kitchen', 'Cashier', 'HR'];
 
@@ -120,7 +120,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CalendarOff,
         roles: ['Owner', 'Manager', 'HR'],
         keywords: 'nghỉ phép đã nghỉ đang nghỉ sắp nghỉ leave',
-        badge: (s) => countIf(s.tbl_don_nghi_phep.filter((d) => d.ngay_nghi === DEMO_TODAY).length),
+        badge: (s) => countIf(s.tbl_don_nghi_phep.filter((d) => d.ngay_nghi === getTodayIso()).length),
       },
       {
         id: 'payroll',

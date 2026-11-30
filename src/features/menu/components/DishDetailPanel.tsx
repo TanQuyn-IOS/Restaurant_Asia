@@ -1,6 +1,6 @@
-import { AlertTriangle, Layers, Package, PauseCircle, PlayCircle } from 'lucide-react';
+import { AlertTriangle, Layers, Package, PauseCircle, Pencil, PlayCircle, Scale } from 'lucide-react';
 import { formatVnd } from '@/lib/format';
-import type { DishAvailability } from '@/types/database';
+import type { DishAvailability, MonAn } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DishImage } from '@/components/domain/badges';
@@ -9,11 +9,21 @@ import type { EnrichedDishRow } from '../useMenuData';
 interface DishDetailPanelProps {
   row: EnrichedDishRow;
   canToggle: boolean;
+  canEdit?: boolean;
   onChangeStatus: (maMonAn: string, nextState: DishAvailability) => void;
+  onEditDish?: (dish: MonAn) => void;
+  onEditBomOrCombo?: (dish: MonAn) => void;
 }
 
 /** Khối chi tiết mở rộng cho từng món ăn: định mức BOM (trừ kho khi KDS xong) hoặc thành phần gói Combo. */
-export function DishDetailPanel({ row, canToggle, onChangeStatus }: DishDetailPanelProps) {
+export function DishDetailPanel({
+  row,
+  canToggle,
+  canEdit = false,
+  onChangeStatus,
+  onEditDish,
+  onEditBomOrCombo,
+}: DishDetailPanelProps) {
   const { dish, bomItems, comboComponents, comboStandaloneTotal } = row;
   const comboSavings = Math.max(0, comboStandaloneTotal - dish.don_gia);
 
@@ -27,27 +37,48 @@ export function DishDetailPanel({ row, canToggle, onChangeStatus }: DishDetailPa
           </p>
         </div>
 
-        {canToggle && (
-          <div className="flex shrink-0 items-center gap-2">
-            {dish.trang_thai_mon === 'TamNgung' ? (
+        {(canToggle || canEdit) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {canEdit && onEditDish && (
               <Button
                 size="sm"
                 variant="secondary"
-                icon={<PlayCircle size={14} aria-hidden />}
-                onClick={() => onChangeStatus(dish.ma_mon_an, 'ConMon')}
+                icon={<Pencil size={14} aria-hidden />}
+                onClick={() => onEditDish(dish)}
               >
-                Mở bán lại
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<PauseCircle size={14} aria-hidden />}
-                onClick={() => onChangeStatus(dish.ma_mon_an, 'TamNgung')}
-              >
-                Tạm ngưng phục vụ
+                Sửa món
               </Button>
             )}
+            {canEdit && onEditBomOrCombo && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Scale size={14} aria-hidden />}
+                onClick={() => onEditBomOrCombo(dish)}
+              >
+                {dish.is_combo ? 'Sửa Combo' : 'Sửa BOM'}
+              </Button>
+            )}
+            {canToggle &&
+              (dish.trang_thai_mon === 'TamNgung' ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<PlayCircle size={14} aria-hidden />}
+                  onClick={() => onChangeStatus(dish.ma_mon_an, 'ConMon')}
+                >
+                  Mở bán lại
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<PauseCircle size={14} aria-hidden />}
+                  onClick={() => onChangeStatus(dish.ma_mon_an, 'TamNgung')}
+                >
+                  Tạm ngưng phục vụ
+                </Button>
+              ))}
           </div>
         )}
       </div>

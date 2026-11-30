@@ -1,4 +1,4 @@
-import { DEMO_TODAY } from '@/lib/clock';
+import { getTodayIso } from '@/lib/clock';
 import type { DatabaseSnapshot, NguyenLieu } from '@/types/database';
 
 export type IngredientCategory = 'Hải sản tươi' | 'Thịt & Gia cầm' | 'Gia vị & Khác';
@@ -87,7 +87,7 @@ export interface ImportOrderValidationResult {
 /** Validate dữ liệu lập phiếu nhập kho (qty > 0, price > 0, 0 <= paid <= total, expiry > today). */
 export function validateImportOrderInput(
   input: ImportOrderInput,
-  todayIso: string = DEMO_TODAY,
+  todayIso: string = getTodayIso(),
 ): ImportOrderValidationResult {
   const errors: Partial<Record<keyof ImportOrderInput, string>> = {};
   const qty = Number(input.so_luong_nhap);

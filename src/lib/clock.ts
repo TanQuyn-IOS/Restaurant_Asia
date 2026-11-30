@@ -1,10 +1,18 @@
 import { useEffect, useState } from 'react';
+import { getLocalMonthIso, getLocalTodayIso } from '@/domain/dateUtils';
 
-/**
- * Ngày "hôm nay" của bộ dữ liệu mẫu (seed). Store dùng cùng mốc này để phân loại nghỉ phép
- * Đã nghỉ / Đang nghỉ / Sắp nghỉ (classifyLeaveThreeState). Các màn hình Nhân sự lọc theo mốc này.
- */
+/** Mốc ngày tham chiếu cố định của bộ test unit (giữ tương thích backward). */
 export const DEMO_TODAY = '2026-11-24';
+
+/** Trả về ngày hôm nay thực tế theo múi giờ máy (YYYY-MM-DD). */
+export function getTodayIso(): string {
+  return getLocalTodayIso();
+}
+
+/** Trả về tháng hiện tại thực tế theo múi giờ máy (YYYY-MM). */
+export function getCurrentMonthIso(): string {
+  return getLocalMonthIso();
+}
 
 /** Đồng hồ sống — cập nhật mỗi `intervalMs` (mặc định 30s). */
 export function useNow(intervalMs = 30_000): Date {
