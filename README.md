@@ -1,70 +1,51 @@
-# 🍽️ Restaurant Asia - Hệ Thống Quản Lý Nhà Hàng
-
-Dự án phát triển ứng dụng quản lý nhà hàng toàn diện (POS, Bếp, Sơ đồ bàn, Quản trị thực đơn & Báo cáo thu chi).
-
----
-
-## 👥 Bảng Phân Công Nhiệm Vụ & Phân Nhánh (Team Members)
-
-Mỗi thành viên làm việc độc lập trên nhánh của mình. Bấm vào tên nhánh để chuyển nhanh trên GitHub:
-
-| STT | Thành viên | Nhánh làm việc | Chức năng phụ trách | Thư mục chính |
-| :---: | :--- | :--- | :--- | :--- |
-| 1 | **Quyn** *(Nhóm Trưởng)* | [`main`](https://github.com/TanQuyn-IOS/Restaurant_Asia/tree/main) | **Kiến trúc & Quản trị:** Phân quyền, tài khoản, dòng tiền, duyệt PR | `src/context/`, `src/components/Auth/`, `src/components/Analytics/` |
-| 2 | **Thắng** | [`feature/pos-billing`](https://github.com/TanQuyn-IOS/Restaurant_Asia/tree/feature/pos-billing) | **Thu ngân & Thanh toán:** Bán hàng, tạo hóa đơn, in bill, tính tiền | `src/components/POS/` |
-| 3 | **Thiện** | [`feature/kitchen-waiter`](https://github.com/TanQuyn-IOS/Restaurant_Asia/tree/feature/kitchen-waiter) | **Phục vụ & Bếp:** Gọi món tại bàn, màn hình hiển thị order trong bếp (KDS) | `src/components/Kitchen/`, `src/components/Waiter/` |
-| 4 | **Hào** | [`feature/floorplan-tables`](https://github.com/TanQuyn-IOS/Restaurant_Asia/tree/feature/floorplan-tables) | **Sơ đồ & Bàn ăn:** Tạo sơ đồ bàn theo tầng, trạng thái bàn, đặt bàn trước | `src/components/FloorPlan/` |
-| 5 | **Anh** | [`feature/admin-management`](https://github.com/TanQuyn-IOS/Restaurant_Asia/tree/feature/admin-management) | **Quản trị Thực đơn & Nhân sự:** Quản lý món, nhập kho & lịch làm việc | `src/components/Menu/`, `src/components/Staff/` |
+# AC-RMS — Hệ Thống Quản Lý & Điều Hành Toàn Diện Chuỗi Nhà Hàng Ẩm Thực Châu Á
+**Trường Đại học Kiến trúc Đà Nẵng — Khoa Công nghệ Thông tin**  
+**Đề tài học phần Phân tích Hệ thống Thông tin** | **Nhóm thực hiện**: Nhóm PCCC (Lớp 23CT2) | **GVHD**: TS. Đặng Hùng Vĩ
 
 ---
 
-## 🚀 Hướng Dẫn Cài Đặt Dự Án
+## 1. Kiến trúc Công nghệ (React + Node.js + Cloud MySQL + Render)
+- **Frontend**: React 19 + Vite + TypeScript + CSS Variables Design System (`Spectral` + `Be Vietnam Pro`) + `Socket.io-client` + Zustand Cross-Tab Sync.
+- **Backend**: Node.js + Express + `Socket.io` (`server/index.ts`) + `mysql2/promise` (`server/db/mysqlPool.ts`).
+- **Cơ sở dữ liệu (27 Bảng chuẩn 3NF)**:
+  - File cấu trúc bảng MySQL 8.0: [`database/schema_27_tables.sql`](./database/schema_27_tables.sql)
+  - File dữ liệu mẫu 27 bảng: [`database/seed_27_tables.sql`](./database/seed_27_tables.sql)
 
-### 1. Clone dự án về máy:
-```bash
-git clone https://github.com/TanQuyn-IOS/Restaurant_Asia.git
-cd Restaurant_Asia
-```
+---
 
-### 2. Cài đặt thư viện:
+## 2. Hướng dẫn chạy Local (1 Lệnh duy nhất)
+
 ```bash
+# 1. Cài đặt thư viện
 npm install
-```
 
-### 3. Cấu hình biến môi trường:
-Tạo file `.env` (tham khảo `.env.example`) và điền API key nếu có:
-```env
-GEMINI_API_KEY=your_api_key_here
-```
-
-### 4. Chạy dự án ở chế độ phát triển:
-```bash
+# 2. Chạy đồng thời cả Frontend React (cổng 5173) và Backend Node.js + Socket.io (cổng 4000)
 npm run dev
 ```
+> **Lưu ý thông minh**: Nếu bạn chưa cấu hình biến `DATABASE_URL` trong file `.env`, Backend Node.js sẽ tự động kích hoạt **Hybrid MySQL 3NF Engine (27 bảng sẵn có trong bộ nhớ)** để bạn chạy demo đầy đủ 100% tính năng ngay lập tức. Khi bạn điền `DATABASE_URL` của Cloud MySQL vào `.env`, hệ thống sẽ tự động tạo 27 bảng và đồng bộ trực tiếp lên MySQL thật.
 
 ---
 
-## 📌 Quy Trình Làm Việc Nhóm Với Git (Bắt Buộc)
+## 3. Hướng dẫn Đưa CSDL MySQL lên Cloud Miễn phí & Deploy lên Render
 
-> **LƯU Ý:** Tuyệt đối **KHÔNG** code hoặc push trực tiếp lên nhánh `main`.
+### Bước 1: Tạo CSDL Cloud MySQL Miễn phí (Khuyên dùng Aiven hoặc TiDB Cloud)
+1. Truy cập **[Aiven Console](https://console.aiven.io/)** (hoặc **[TiDB Cloud Serverless](https://tidbcloud.com/)**).
+2. Chọn **Create Service** → Chọn **MySQL** → Chọn gói **Free Plan (Miễn phí vĩnh viễn: 1GB RAM, 5GB Storage)**.
+3. Sau khi khởi tạo xong (khoảng 1–2 phút), copy đường dẫn **Service URI**:
+   ```text
+   mysql://avnadmin:MAT_KHAU@mysql-xxxx.aivencloud.com:12345/defaultdb?ssl-mode=REQUIRED
+   ```
 
-### Bước 1: Chuyển sang nhánh của mình trước khi code
-Mỗi bạn chỉ làm việc trên nhánh đã được phân công:
-* **Thắng:** `git checkout feature/pos-billing`
-* **Thiện:** `git checkout feature/kitchen-waiter`
-* **Hào:** `git checkout feature/floorplan-tables`
-* **Anh:** `git checkout feature/admin-management`
-
-### Bước 2: Lưu và đẩy code lên GitHub
-Sau khi code xong chức năng:
-```bash
-git add .
-git commit -m "feat: mô tả chức năng vừa làm"
-git push origin <tên-nhánh-của-mình>
-```
-
-### Bước 3: Tạo Pull Request (PR)
-1. Lên GitHub: https://github.com/TanQuyn-IOS/Restaurant_Asia/pulls
-2. Nhấn nút **New pull request**.
-3. Chọn gộp từ nhánh của bạn vào nhánh `main`.
-4. Báo cho nhóm trưởng để duyệt và gộp code vào `main`.
+### Bước 2: Đưa ứng dụng React + Node.js lên Render (Free Tier)
+Dự án đã có sẵn file cấu hình [`render.yaml`](./render.yaml) (Unified Web Service: Render tự build React ra `dist/` và chạy Node.js Express phục vụ cả giao diện lẫn REST API `/api/v1/*` và `Socket.io` trên cùng 1 domain):
+1. Đẩy thư mục dự án này lên GitHub repository của bạn.
+2. Đăng nhập **[Render Dashboard](https://dashboard.render.com/)** → Bấm **New +** → Chọn **Web Service** (hoặc **Blueprint**).
+3. Kết nối tới GitHub repo của bạn:
+   - **Build Command**: `npm install && npm run build`
+   - **Start Command**: `npm run start`
+4. Trong mục **Environment Variables** trên Render, thêm các biến sau:
+   - `NODE_ENV` = `production`
+   - `DATABASE_URL` = *(Dán Service URI MySQL từ Aiven / TiDB Cloud ở Bước 1)*
+   - `DB_SSL` = `true`
+   - `AUTO_INIT_DB` = `true` *(Server sẽ tự động chạy `schema_27_tables.sql` và `seed_27_tables.sql` tạo đủ 27 bảng ngay lần khởi động đầu tiên!)*
+5. Bấm **Deploy Web Service** — hoàn tất!
