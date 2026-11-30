@@ -117,15 +117,78 @@ export async function initDatabaseEngine(): Promise<{ mode: 'mysql-cloud' | 'hyb
   }
 }
 
+export function splitSqlStatements(sql: string): string[] {
+  return sql
+    .replace(/^\s*--.*$/gm, '')
+    .split(';')
+    .map((stmt) => stmt.trim())
+    .filter(Boolean);
+}
+
+export function isDuplicateIndexError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: string; errno?: number; message?: string };
+  return (
+    err.code === 'ER_DUP_KEYNAME' ||
+    err.errno === 1061 ||
+    (typeof err.message === 'string' && err.message.includes('Duplicate key name'))
+  );
+}
+
+export async function executeSchemaSqlIdempotently(
+  runQuery: (sql: string) => Promise<unknown>,
+  schemaSql: string,
+): Promise<{ executed: number; skippedDuplicateIndexes: number }> {
+  const statements = splitSqlStatements(schemaSql);
+  let executed = 0;
+  let skippedDuplicateIndexes = 0;
+
+  try {
+    for (const stmt of statements) {
+      try {
+        await runQuery(stmt);
+        executed += 1;
+      } catch (error) {
+        if (isDuplicateIndexError(error)) {
+          skippedDuplicateIndexes += 1;
+          continue;
+        }
+        throw error;
+      }
+    }
+  } finally {
+    await runQuery('SET FOREIGN_KEY_CHECKS = 1');
+  }
+
+  return { executed, skippedDuplicateIndexes };
+}
+
 export async function runSqlMigrationsAndSeed(): Promise<void> {
   if (!pool) return;
   const schemaPath = path.resolve(process.cwd(), 'database/schema_27_tables.sql');
   const seedPath = path.resolve(process.cwd(), 'database/seed_27_tables.sql');
 
-  if (fs.existsSync(schemaPath)) {
+  const [tableRows] = await pool.query<mysql.RowDataPacket[]>(
+    'SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()',
+  );
+  const existingTables = new Set(
+    tableRows.map((row) => String(row.table_name ?? row.TABLE_NAME ?? '').toLowerCase()),
+  );
+  const allTablesPresent = TABLE_NAMES.every((name) => existingTables.has(name.toLowerCase()));
+
+  if (allTablesPresent) {
+    logJson('INFO', 'All 27 3NF tables already exist in Cloud MySQL; skipping schema re-execution.', {
+      tablesCount: TABLE_NAMES.length,
+    });
+  } else if (fs.existsSync(schemaPath)) {
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-    await pool.query(schemaSql);
-    logJson('INFO', 'Executed schema_27_tables.sql (27 3NF tables verified).');
+    const conn = await pool.getConnection();
+    try {
+      const result = await executeSchemaSqlIdempotently((stmt) => conn.query(stmt), schemaSql);
+      logJson('INFO', 'Executed schema_27_tables.sql (27 3NF tables verified).', result);
+    } finally {
+      conn.release();
+    }
   }
 
   // Check if tbl_khu_vuc is empty before seeding
