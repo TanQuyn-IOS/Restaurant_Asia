@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { KeyRound, Lock, LockOpen, Search } from 'lucide-react';
+import { KeyRound, Lock, LockOpen, Search, UserPlus } from 'lucide-react';
 import { formatDateVi } from '@/lib/format';
 import { ROLE_META } from '@/lib/labels';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/Form';
 import { Avatar, EmptyState, Table, Td, Th, Tr } from '@/components/ui/Misc';
 import { MASKED_SECRET } from '../rbacHelpers';
 import type { EnrichedAccountRow } from '../useRbacData';
+import { AddStaffAccountModal } from './AddStaffAccountModal';
 
 interface InternalAccountsTabProps {
   accounts: EnrichedAccountRow[];
@@ -30,9 +31,12 @@ function normalizeText(value: string): string {
  */
 export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
   const [query, setQuery] = useState('');
+  const [addModalOpen, setAddModalOpen] = useState(false);
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const authUser = useRestaurantStore((s) => s.authUser);
+  const roles = useRestaurantStore((s) => s.snapshot.tbl_vai_tro);
   const toggleAccountLock = useRestaurantStore((s) => s.toggleAccountLock);
+  const createStaffAccount = useRestaurantStore((s) => s.createStaffAccount);
   const isOwner = currentRole === 'Owner';
 
   const filtered = useMemo(() => {
@@ -59,20 +63,33 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
         title="Tài khoản đăng nhập nội bộ"
         subtitle="Mật khẩu được mã hóa và ẩn hoàn toàn trên giao diện quản trị"
         action={
-          <div className="relative w-full sm:w-72">
-            <Search
-              size={15}
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-muted"
-            />
-            <Input
-              type="search"
-              aria-label="Tìm tài khoản theo tên đăng nhập, nhân viên hoặc vai trò"
-              placeholder="Tìm tài khoản, tên nhân viên..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="h-9 pl-9"
-            />
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <div className="relative w-full sm:w-72">
+              <Search
+                size={15}
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-muted"
+              />
+              <Input
+                type="search"
+                aria-label="Tìm tài khoản theo tên đăng nhập, nhân viên hoặc vai trò"
+                placeholder="Tìm tài khoản, tên nhân viên..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="h-9 pl-9"
+              />
+            </div>
+            {isOwner && (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<UserPlus size={15} />}
+                onClick={() => setAddModalOpen(true)}
+                className="h-9 shrink-0"
+              >
+                Thêm nhân viên
+              </Button>
+            )}
           </div>
         }
       />
@@ -199,6 +216,15 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
         </span>
         <span className="text-xs text-ink-muted">Chuẩn phân quyền RBAC 6 vai trò nhân viên</span>
       </CardFooter>
+
+      {isOwner && (
+        <AddStaffAccountModal
+          open={addModalOpen}
+          onClose={() => setAddModalOpen(false)}
+          roles={roles}
+          onSubmit={createStaffAccount}
+        />
+      )}
     </Card>
   );
 }

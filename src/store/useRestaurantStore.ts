@@ -12,6 +12,8 @@ import {
   MonAn,
   Ban,
   KhuVuc,
+  NhanVien,
+  TaiKhoan,
 } from '../types/database';
 import { INITIAL_DATABASE_SNAPSHOT } from '../data/seedData';
 import { playKitchenTingSound } from '../utils/soundNotifier';
@@ -23,6 +25,11 @@ import {
   type AuthSession,
   type AuthUser,
 } from '../lib/auth';
+import {
+  createStaffAccountInSnapshot,
+  type CreateStaffAccountInput,
+  type StaffAccountFormErrors,
+} from '../lib/staffAccount';
 import {
   applyDetachMergedTable,
   applyTransferOrMergeTable,
@@ -282,6 +289,12 @@ interface RestaurantStoreState {
     confirmPassword: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   toggleAccountLock: (maTaiKhoan: string) => Promise<void>;
+  createStaffAccount: (payload: CreateStaffAccountInput) => Promise<{
+    ok: boolean;
+    error?: string;
+    fieldErrors?: StaffAccountFormErrors;
+    created?: { staff: NhanVien; account: TaiKhoan };
+  }>;
   linkMemberToTableOrder: (maBan: string, maKhachHang: string) => boolean;
 
   // Actions
@@ -783,6 +796,82 @@ export const useRestaurantStore = create<RestaurantStoreState>((set, get) => ({
           : `Đã MỞ KHÓA tài khoản "${acc.ten_dang_nhap}".`,
       },
     });
+  },
+
+  createStaffAccount: async (payload) => {
+    const { currentRole, authToken } = get();
+    if (currentRole !== 'Owner') {
+      const msg = '[CHẶN BẢO MẬT 403] Chỉ Chủ nhà hàng được phép thêm nhân sự và tạo tài khoản đăng nhập mới.';
+      set({
+        lastBannerAlert: {
+          type: 'error',
+          text: msg,
+        },
+      });
+      return { ok: false, error: msg };
+    }
+
+    if (authToken) {
+      try {
+        const res = await fetch('/api/v1/staff', {
+          method: 'POST',
+          headers: authHeaders(authToken),
+          body: JSON.stringify(payload),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const json = (await res.json()) as {
+            data?: { staff: NhanVien; account: TaiKhoan };
+            error?: { message?: string; details?: StaffAccountFormErrors };
+          };
+          if (!res.ok || !json.data) {
+            return {
+              ok: false,
+              error: json.error?.message || 'Không thể tạo tài khoản nhân sự.',
+              fieldErrors: json.error?.details,
+            };
+          }
+
+          const { staff, account } = json.data;
+          const next = structuredClone(get().snapshot);
+          if (!next.tbl_nhan_vien.some((nv) => nv.ma_nhan_vien === staff.ma_nhan_vien)) {
+            next.tbl_nhan_vien.push(staff);
+          }
+          if (!next.tbl_tai_khoan.some((tk) => tk.ma_tai_khoan === account.ma_tai_khoan)) {
+            next.tbl_tai_khoan.push(account);
+          }
+          set({
+            snapshot: next,
+            lastBannerAlert: {
+              type: 'success',
+              text: `Đã tạo tài khoản "${account.ten_dang_nhap}" cho nhân viên ${staff.ho_ten} (${staff.ma_nhan_vien}).`,
+            },
+          });
+          return { ok: true, created: json.data };
+        }
+      } catch {
+        // fallback local khi chạy độc lập không có server backend
+      }
+    }
+
+    const result = createStaffAccountInSnapshot(get().snapshot, payload);
+    if (!result.ok) {
+      return {
+        ok: false,
+        error: result.message,
+        fieldErrors: result.fieldErrors,
+      };
+    }
+
+    broadcastAndPersist(result.nextSnapshot, 'CREATE_STAFF_ACCOUNT');
+    set({
+      snapshot: result.nextSnapshot,
+      lastBannerAlert: {
+        type: 'success',
+        text: `Đã tạo tài khoản "${result.account.ten_dang_nhap}" cho nhân viên ${result.staff.ho_ten} (${result.staff.ma_nhan_vien}).`,
+      },
+    });
+    return { ok: true, created: { staff: result.staff, account: result.account } };
   },
 
   linkMemberToTableOrder: (maBan, maKhachHang) => {

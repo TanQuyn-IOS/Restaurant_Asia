@@ -27,6 +27,10 @@ import {
   verifyPasswordAgainstHash,
   type AuthUser,
 } from '../src/lib/auth';
+import {
+  createStaffAccountInSnapshot,
+  type CreateStaffAccountInput,
+} from '../src/lib/staffAccount';
 import { DatabaseSnapshot, RoleCode, TingNotification } from '../src/types/database';
 
 dotenv.config();
@@ -315,6 +319,68 @@ app.post(
     res.json({
       data: { ma_tai_khoan: acc.ma_tai_khoan, trang_thai_khoa: acc.trang_thai_khoa },
     });
+  },
+);
+
+// 2e. Chủ nhà hàng thêm hồ sơ nhân viên & cấp tài khoản đăng nhập mới (FR-26)
+app.post(
+  '/api/v1/staff',
+  requireRole(['Owner'], 'Chỉ Chủ nhà hàng được phép thêm nhân sự và tạo tài khoản đăng nhập mới.'),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const result = createStaffAccountInSnapshot(
+        getCurrentSnapshot(),
+        (req.body ?? {}) as CreateStaffAccountInput,
+      );
+
+      if (!result.ok) {
+        res.status(result.statusCode).json({
+          error: {
+            code: result.code,
+            message: result.message,
+            details: result.fieldErrors,
+          },
+        });
+        return;
+      }
+
+      await persistSnapshotToMySql(result.nextSnapshot);
+
+      const safeAccount = { ...result.account, mat_khau_hash: '••••••••' };
+      const safeSnapshot = sanitizeSnapshotForRole(result.nextSnapshot, 'Owner');
+      io.emit('acrms:state_updated', {
+        snapshot: safeSnapshot,
+        actionType: 'CREATE_STAFF_ACCOUNT',
+        timestamp: new Date().toISOString(),
+      });
+
+      logJson('INFO', 'Owner created new staff profile and login account', {
+        requestId: req.requestId,
+        createdBy: req.authUser?.ten_dang_nhap,
+        maNhanVien: result.staff.ma_nhan_vien,
+        maTaiKhoan: result.account.ma_tai_khoan,
+        username: result.account.ten_dang_nhap,
+        maVaiTro: result.account.ma_vai_tro,
+      });
+
+      res.status(201).json({
+        data: {
+          staff: result.staff,
+          account: safeAccount,
+        },
+      });
+    } catch (err) {
+      logJson('ERROR', 'Failed to create staff account on /api/v1/staff', {
+        requestId: req.requestId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      res.status(500).json({
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'Không thể tạo tài khoản nhân sự lúc này. Vui lòng thử lại.',
+        },
+      });
+    }
   },
 );
 

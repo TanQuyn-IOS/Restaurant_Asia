@@ -1,5 +1,16 @@
 # CHANGELOG — Hệ Thống Quản Lý Nhà Hàng Châu Á (AC-RMS)
 
+## [2.4.0] - 2026-11-30
+### Added
+- **Chủ nhà hàng thêm hồ sơ nhân viên & tài khoản đăng nhập mới (MOD-07 / MOD-10):**
+  - Bổ sung lõi kiểm tra dữ liệu và sinh mã nhân viên/tài khoản trong `src/lib/staffAccount.ts` (kiểm tra trùng tên đăng nhập, SĐT, CCCD, tuổi >= 16, băm mật khẩu SHA-256 salted) kèm 4 unit tests trong `src/lib/staffAccount.test.ts`.
+  - Bổ sung API `POST /api/v1/staff` trong `server/index.ts` (chặn RBAC chỉ cho quyền `Owner`), lưu giao dịch vào MySQL/TiDB Cloud và phát sự kiện realtime `acrms:state_updated` đã ẩn `mat_khau_hash`.
+  - Bổ sung action `createStaffAccount` trong `src/store/useRestaurantStore.ts`, nút `Thêm nhân viên` tại `InternalAccountsTab.tsx` và hộp thoại `AddStaffAccountModal.tsx`.
+### Fixed
+- **Triển khai Render & TiDB Cloud:**
+  - Cập nhật `render.yaml` (`npm install --include=dev && npm run build`) để cài đủ `vite` khi `NODE_ENV=production`.
+  - Cập nhật `runSqlMigrationsAndSeed()` trong `server/db/mysqlPool.ts` (kèm `server/db/mysqlPool.test.ts`) để bỏ qua chạy lại schema khi đủ 27 bảng và bỏ qua lỗi trùng index (`ER_DUP_KEYNAME`), tránh rơi về chế độ `hybrid-memory` khi server khởi động lại.
+
 ## [2.3.0] - 2026-11-26
 ### Changed
 - **Nâng cấp hệ thống phông chữ 2 font (`Source Serif 4` + `Be Vietnam Pro`):**
