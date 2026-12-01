@@ -33,6 +33,33 @@ import {
 } from '../src/lib/staffAccount';
 import { DatabaseSnapshot, RoleCode, TingNotification } from '../src/types/database';
 import { mergeClientSnapshotForSync, sanitizeSnapshotForRole } from './syncHelpers';
+import {
+  addAreaInSnapshot,
+  addTableInSnapshot,
+  adjustInventoryStockInSnapshot,
+  cancelReservationInSnapshot,
+  deleteAreaInSnapshot,
+  deleteTableInSnapshot,
+  paySupplierDebtInSnapshot,
+  recordCashflowEntryInSnapshot,
+  settleMonthlyPayrollInSnapshot,
+  updateAccountInSnapshot,
+  updateAreaInSnapshot,
+  updateTableInSnapshot,
+  upsertShiftDefinitionInSnapshot,
+  upsertStaffInSnapshot,
+  type AdjustInventoryInput,
+  type AreaInput,
+  type CancelReservationInput,
+  type ManualCashflowInput,
+  type PaySupplierDebtInput,
+  type RestOpResult,
+  type SettlePayrollInput,
+  type TableInput,
+  type UpdateAccountInput,
+  type UpsertShiftDefinitionInput,
+  type UpsertStaffInput,
+} from './restOperations';
 
 dotenv.config();
 
@@ -413,6 +440,192 @@ app.post(
     res.json({ status: 'allowed' });
   },
 );
+
+// ============================================================================
+// 5b. REST API NGHIỆP VỤ CHI TIẾT (TÁCH KHỎI /api/v1/sync ĐỂ TRÁNH GHI ĐÈ SNAPSHOT)
+// ============================================================================
+async function executeRestMutation<T>(
+  req: AuthedRequest,
+  res: Response,
+  operation: (snapshot: DatabaseSnapshot, actor: AuthUser) => RestOpResult<T>,
+): Promise<void> {
+  if (!req.authUser) {
+    res.status(401).json({
+      error: {
+        code: 'AUTH_REQUIRED_401',
+        message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.',
+      },
+    });
+    return;
+  }
+
+  try {
+    const result = operation(getCurrentSnapshot(), req.authUser);
+    if (!result.ok) {
+      logJson('WARN', 'REST mutation rejected', {
+        requestId: req.requestId,
+        path: req.path,
+        method: req.method,
+        role: req.authUser.role,
+        code: result.code,
+        status: result.statusCode,
+      });
+      res.status(result.statusCode).json({
+        error: { code: result.code, message: result.message },
+      });
+      return;
+    }
+
+    await persistSnapshotToMySql(result.nextSnapshot);
+    emitStateUpdated(result.nextSnapshot, { actionType: result.actionType });
+
+    const safeSnapshot = sanitizeSnapshotForRole(result.nextSnapshot, req.authUser.role);
+    logJson('INFO', 'REST mutation persisted', {
+      requestId: req.requestId,
+      path: req.path,
+      method: req.method,
+      actionType: result.actionType,
+      actor: req.authUser.ten_dang_nhap,
+      role: req.authUser.role,
+    });
+
+    res.status(result.statusCode).json({
+      data: {
+        snapshot: safeSnapshot,
+        actionType: result.actionType,
+        message: result.message,
+        resultData: result.resultData,
+      },
+    });
+  } catch (err) {
+    logJson('ERROR', 'Unhandled REST mutation error', {
+      requestId: req.requestId,
+      path: req.path,
+      method: req.method,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(500).json({
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Không thể lưu thay đổi lên máy chủ lúc này. Vui lòng thử lại.',
+      },
+    });
+  }
+}
+
+// Khu vực (Areas CRUD)
+app.post('/api/v1/areas', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    addAreaInSnapshot(snap, actor, (req.body ?? {}) as AreaInput),
+  );
+});
+
+app.patch('/api/v1/areas/:maKhuVuc', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    updateAreaInSnapshot(snap, actor, req.params.maKhuVuc, (req.body ?? {}) as AreaInput),
+  );
+});
+
+app.delete('/api/v1/areas/:maKhuVuc', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    deleteAreaInSnapshot(snap, actor, req.params.maKhuVuc),
+  );
+});
+
+// Bàn ăn (Tables CRUD)
+app.post('/api/v1/tables', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    addTableInSnapshot(snap, actor, (req.body ?? {}) as TableInput),
+  );
+});
+
+app.patch('/api/v1/tables/:maBan', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    updateTableInSnapshot(snap, actor, req.params.maBan, (req.body ?? {}) as TableInput),
+  );
+});
+
+app.delete('/api/v1/tables/:maBan', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    deleteTableInSnapshot(snap, actor, req.params.maBan),
+  );
+});
+
+// Đặt bàn — Hủy phiếu kèm tùy chọn hoàn tiền cọc
+app.post('/api/v1/reservations/:maPhieuDat/cancel', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    cancelReservationInSnapshot(
+      snap,
+      actor,
+      req.params.maPhieuDat,
+      (req.body ?? {}) as CancelReservationInput,
+    ),
+  );
+});
+
+// Nhân sự — Thêm/Sửa hồ sơ NV, Khung ca & Chốt bảng lương tháng
+app.post('/api/v1/hr/staff', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    upsertStaffInSnapshot(snap, actor, (req.body ?? {}) as UpsertStaffInput),
+  );
+});
+
+app.patch('/api/v1/hr/staff/:maNhanVien', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    upsertStaffInSnapshot(snap, actor, (req.body ?? {}) as UpsertStaffInput, req.params.maNhanVien),
+  );
+});
+
+app.post('/api/v1/hr/shift-definitions', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    upsertShiftDefinitionInSnapshot(snap, actor, (req.body ?? {}) as UpsertShiftDefinitionInput),
+  );
+});
+
+app.post('/api/v1/hr/payroll/settle', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    settleMonthlyPayrollInSnapshot(snap, actor, (req.body ?? {}) as SettlePayrollInput),
+  );
+});
+
+// Chủ nhà hàng — Ghi sổ quỹ tay, Trả công nợ NCC, Kiểm kê tồn kho, Cập nhật tài khoản
+app.post('/api/v1/owner/cashflow', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    recordCashflowEntryInSnapshot(snap, actor, (req.body ?? {}) as ManualCashflowInput),
+  );
+});
+
+app.post(
+  '/api/v1/owner/suppliers/:maNhaCungCap/pay-debt',
+  requireAuth,
+  (req: AuthedRequest, res: Response) => {
+    void executeRestMutation(req, res, (snap, actor) =>
+      paySupplierDebtInSnapshot(
+        snap,
+        actor,
+        req.params.maNhaCungCap,
+        (req.body ?? {}) as PaySupplierDebtInput,
+      ),
+    );
+  },
+);
+
+app.post('/api/v1/owner/inventory/adjust', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    adjustInventoryStockInSnapshot(snap, actor, (req.body ?? {}) as AdjustInventoryInput),
+  );
+});
+
+app.patch('/api/v1/accounts/:maTaiKhoan', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    updateAccountInSnapshot(
+      snap,
+      actor,
+      req.params.maTaiKhoan,
+      (req.body ?? {}) as UpdateAccountInput,
+    ),
+  );
+});
 
 // 6. Đồng bộ Snapshot 27 bảng xuống MySQL & Broadcast qua Socket.io tới mọi thiết bị
 app.post('/api/v1/sync', async (req: AuthedRequest, res: Response) => {
