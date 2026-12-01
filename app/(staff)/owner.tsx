@@ -10,16 +10,21 @@ import {
 import { useRouter } from 'expo-router';
 import {
   AlertTriangle,
+  ClipboardCheck,
   Crown,
+  HandCoins,
+  KeyRound,
   Lock,
   PackagePlus,
   ShieldAlert,
   Unlock,
   UserPlus,
 } from 'lucide-react-native';
+import type { NguyenLieu, TaiKhoan } from '@/types/database';
 import {
   calculateCashflowSummary,
   enrichInventoryItems,
+  shortSupplierName,
 } from '@/domain/ownerFinance';
 import { formatVnd, getDefaultStaffRouteForRole, getRoleLabel } from '@/domain/businessRules';
 import { useMobileStore } from '@/store/useMobileStore';
@@ -33,6 +38,10 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { CashflowCard } from '@/components/domain/CashflowCard';
 import { ImportStockModal } from '@/components/domain/ImportStockModal';
 import { CreateStaffAccountModal } from '@/components/domain/CreateStaffAccountModal';
+import { ManualCashflowModal } from '@/components/domain/ManualCashflowModal';
+import { PaySupplierDebtModal } from '@/components/domain/PaySupplierDebtModal';
+import { AdjustStockModal } from '@/components/domain/AdjustStockModal';
+import { EditAccountModal } from '@/components/domain/EditAccountModal';
 
 type OwnerTab = 'CASHFLOW' | 'INVENTORY' | 'ACCOUNTS';
 
@@ -46,6 +55,10 @@ export default function OwnerExclusiveScreen() {
   const createWarehouseImportOrder = useMobileStore((s) => s.createWarehouseImportOrder);
   const createStaffAccount = useMobileStore((s) => s.createStaffAccount);
   const toggleStaffAccountLock = useMobileStore((s) => s.toggleStaffAccountLock);
+  const recordCashflowEntry = useMobileStore((s) => s.recordCashflowEntry);
+  const paySupplierDebt = useMobileStore((s) => s.paySupplierDebt);
+  const adjustInventoryStock = useMobileStore((s) => s.adjustInventoryStock);
+  const updateStaffAccount = useMobileStore((s) => s.updateStaffAccount);
 
   const isOwner = authUser?.role === 'Owner';
 
@@ -57,6 +70,11 @@ export default function OwnerExclusiveScreen() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [selectedIngredientId, setSelectedIngredientId] = useState<string | null>(null);
   const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [manualCashflowOpen, setManualCashflowOpen] = useState(false);
+  const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
+  const [adjustingIngredient, setAdjustingIngredient] = useState<NguyenLieu | null>(null);
+  const [editingAccount, setEditingAccount] = useState<TaiKhoan | null>(null);
   const [togglingAccountId, setTogglingAccountId] = useState<string | null>(null);
 
   // Tự động xác thực & tải báo cáo Sổ quỹ qua API /api/v1/owner/cashflow (FR-19)
@@ -83,6 +101,14 @@ export default function OwnerExclusiveScreen() {
   const totalInventoryValue = useMemo(
     () => inventoryItems.reduce((sum, i) => sum + i.stockValue, 0),
     [inventoryItems],
+  );
+  const suppliersWithDebt = useMemo(
+    () => snapshot.tbl_nha_cung_cap.filter((s) => Number(s.cong_no_hien_tai) > 0),
+    [snapshot.tbl_nha_cung_cap],
+  );
+  const totalSupplierDebt = useMemo(
+    () => suppliersWithDebt.reduce((sum, s) => sum + Number(s.cong_no_hien_tai || 0), 0),
+    [suppliersWithDebt],
   );
 
   const staffMap = useMemo(
@@ -261,7 +287,11 @@ export default function OwnerExclusiveScreen() {
       {!hasLoadedSnapshot ? (
         <SkeletonLoader lines={4} height={130} />
       ) : activeTab === 'CASHFLOW' ? (
-        <CashflowCard summary={cashflowSummary} entries={snapshot.tbl_so_quy_dong_tien} />
+        <CashflowCard
+          summary={cashflowSummary}
+          entries={snapshot.tbl_so_quy_dong_tien}
+          onOpenManualCashflow={() => setManualCashflowOpen(true)}
+        />
       ) : activeTab === 'INVENTORY' ? (
         <View style={styles.sectionList}>
           <AppCard warm style={styles.stockBanner}>
@@ -287,6 +317,45 @@ export default function OwnerExclusiveScreen() {
                   setImportModalOpen(true);
                 }}
               />
+            </View>
+          </AppCard>
+
+          {/* Công nợ Nhà cung cấp & Thanh toán */}
+          <AppCard
+            accentColor={totalSupplierDebt > 0 ? colors.stBilling : colors.stEmpty}
+            style={styles.stockBanner}
+          >
+            <View style={styles.rowBetween}>
+              <View style={styles.headerLeft}>
+                <Text style={typography.captionBold}>CÔNG NỢ NHÀ CUNG CẤP</Text>
+                <Text
+                  style={[
+                    typography.metric,
+                    { color: totalSupplierDebt > 0 ? colors.stServingInk : colors.stEmptyInk },
+                  ]}
+                >
+                  {formatVnd(totalSupplierDebt)}
+                </Text>
+                <Text style={typography.caption}>
+                  {suppliersWithDebt.length > 0
+                    ? `${suppliersWithDebt.length} NCC đang có công nợ: ${suppliersWithDebt
+                        .map((s) => shortSupplierName(s.ten_nha_cung_cap))
+                        .join(', ')}`
+                    : 'Không còn công nợ nhà cung cấp.'}
+                </Text>
+              </View>
+              {suppliersWithDebt.length > 0 ? (
+                <AppButton
+                  label="Trả nợ NCC"
+                  variant="gold"
+                  compact
+                  icon={<HandCoins size={15} color={colors.white} />}
+                  onPress={() => {
+                    setSelectedSupplierId(suppliersWithDebt[0]?.ma_nha_cung_cap ?? null);
+                    setDebtModalOpen(true);
+                  }}
+                />
+              ) : null}
             </View>
           </AppCard>
 
@@ -352,8 +421,8 @@ export default function OwnerExclusiveScreen() {
                   </View>
                 </View>
 
-                {nl.isLowStock ? (
-                  <View style={styles.lowRow}>
+                <View style={styles.lowRow}>
+                  {nl.isLowStock ? (
                     <View style={[styles.inlineRow, { flex: 1, minWidth: 0 }]}>
                       <AlertTriangle size={14} color={colors.stServing} />
                       <Text
@@ -362,9 +431,20 @@ export default function OwnerExclusiveScreen() {
                           { color: colors.stServingInk, flex: 1, flexShrink: 1 },
                         ]}
                       >
-                        Cần bổ sung kho sớm
+                        Cần nhập sớm
                       </Text>
                     </View>
+                  ) : (
+                    <View style={{ flex: 1 }} />
+                  )}
+                  <AppButton
+                    label="Kiểm kê"
+                    variant="secondary"
+                    compact
+                    icon={<ClipboardCheck size={14} color={colors.ink} />}
+                    onPress={() => setAdjustingIngredient(nl)}
+                  />
+                  {nl.isLowStock ? (
                     <AppButton
                       label="Nhập thêm"
                       variant="danger"
@@ -374,8 +454,8 @@ export default function OwnerExclusiveScreen() {
                         setImportModalOpen(true);
                       }}
                     />
-                  </View>
-                ) : null}
+                  ) : null}
+                </View>
               </AppCard>
             ))}
           </ScrollableFrame>
@@ -444,24 +524,34 @@ export default function OwnerExclusiveScreen() {
 
                   {isSelf ? (
                     <Text style={[typography.caption, { color: colors.goldInk }]}>
-                      Tài khoản Chủ nhà hàng đang đăng nhập (không thể tự khóa).
+                      Tài khoản Chủ nhà hàng đang đăng nhập (không thể tự khóa hoặc đổi vai trò).
                     </Text>
                   ) : (
-                    <AppButton
-                      label={tk.trang_thai_khoa ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
-                      variant={tk.trang_thai_khoa ? 'success' : 'danger'}
-                      compact
-                      loading={togglingAccountId === tk.ma_tai_khoan}
-                      icon={
-                        tk.trang_thai_khoa ? (
-                          <Unlock size={15} color={colors.white} />
-                        ) : (
-                          <Lock size={15} color={colors.white} />
-                        )
-                      }
-                      onPress={() => handleToggleLock(tk.ma_tai_khoan)}
-                      fullWidth
-                    />
+                    <View style={styles.inlineRow}>
+                      <AppButton
+                        label="Sửa vai trò / MK"
+                        variant="secondary"
+                        compact
+                        icon={<KeyRound size={14} color={colors.ink} />}
+                        onPress={() => setEditingAccount(tk)}
+                        style={{ flex: 1 }}
+                      />
+                      <AppButton
+                        label={tk.trang_thai_khoa ? 'Mở khóa' : 'Khóa TK'}
+                        variant={tk.trang_thai_khoa ? 'success' : 'danger'}
+                        compact
+                        loading={togglingAccountId === tk.ma_tai_khoan}
+                        icon={
+                          tk.trang_thai_khoa ? (
+                            <Unlock size={15} color={colors.white} />
+                          ) : (
+                            <Lock size={15} color={colors.white} />
+                          )
+                        }
+                        onPress={() => handleToggleLock(tk.ma_tai_khoan)}
+                        style={{ flex: 1 }}
+                      />
+                    </View>
                   )}
                 </AppCard>
               );
@@ -483,6 +573,40 @@ export default function OwnerExclusiveScreen() {
         snapshot={snapshot}
         onClose={() => setStaffModalOpen(false)}
         onSubmit={createStaffAccount}
+      />
+
+      <ManualCashflowModal
+        visible={manualCashflowOpen}
+        onClose={() => setManualCashflowOpen(false)}
+        onSubmit={recordCashflowEntry}
+      />
+
+      <PaySupplierDebtModal
+        visible={debtModalOpen}
+        suppliers={snapshot.tbl_nha_cung_cap}
+        preselectedSupplierId={selectedSupplierId}
+        onClose={() => setDebtModalOpen(false)}
+        onSubmit={paySupplierDebt}
+      />
+
+      <AdjustStockModal
+        visible={Boolean(adjustingIngredient)}
+        ingredient={adjustingIngredient}
+        onClose={() => setAdjustingIngredient(null)}
+        onSubmit={adjustInventoryStock}
+      />
+
+      <EditAccountModal
+        visible={Boolean(editingAccount)}
+        account={editingAccount}
+        staffName={
+          editingAccount
+            ? (staffMap.get(editingAccount.ma_nhan_vien)?.ho_ten ?? editingAccount.ten_dang_nhap)
+            : ''
+        }
+        snapshot={snapshot}
+        onClose={() => setEditingAccount(null)}
+        onSubmit={updateStaffAccount}
       />
     </ScrollView>
   );

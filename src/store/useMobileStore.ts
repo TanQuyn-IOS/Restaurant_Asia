@@ -46,7 +46,40 @@ import {
   applyTransferOrMergeTable,
   type DetachTableOutcome,
 } from '@/domain/tableOperations';
-import { apiClient, type OwnerCashflowResponse } from '@/services/apiClient';
+import {
+  applyAddArea,
+  applyAddTable,
+  applyAdjustInventoryStock,
+  applyCancelReservation,
+  applyDeleteArea,
+  applyDeleteTable,
+  applyPaySupplierDebt,
+  applyRecordCashflowEntry,
+  applySettleMonthlyPayroll,
+  applyUpdateArea,
+  applyUpdateTable,
+  applyUpsertShiftDefinition,
+  applyUpsertStaff,
+  validateUpdateAccountInput,
+  type AdjustInventoryInput,
+  type AreaInput,
+  type CancelReservationInput,
+  type LocalMutationResult,
+  type ManualCashflowInput,
+  type PaySupplierDebtInput,
+  type SettlePayrollInput,
+  type TableInput,
+  type UpdateAccountInput,
+  type UpsertShiftDefinitionInput,
+  type UpsertStaffInput,
+} from '@/domain/managementRules';
+import {
+  apiClient,
+  isRestRouteUnavailableError,
+  type ApiResult,
+  type OwnerCashflowResponse,
+  type RestMutationResponse,
+} from '@/services/apiClient';
 import { getDefaultApiUrl, normalizeServerUrl } from '@/services/config';
 import { logJson } from '@/services/logger';
 import { socketService } from '@/services/socketClient';
@@ -184,6 +217,42 @@ interface MobileStoreState {
     created?: { staff: NhanVien; account: TaiKhoan };
   }>;
   toggleStaffAccountLock: (maTaiKhoan: string) => Promise<{ ok: boolean; message: string }>;
+
+  // Extended Management Actions (REST API ưu tiên + fallback /api/v1/sync)
+  addArea: (payload: AreaInput) => Promise<{ ok: boolean; message: string }>;
+  updateArea: (maKhuVuc: string, payload: AreaInput) => Promise<{ ok: boolean; message: string }>;
+  deleteArea: (maKhuVuc: string) => Promise<{ ok: boolean; message: string }>;
+  addTable: (payload: TableInput) => Promise<{ ok: boolean; message: string }>;
+  updateTable: (maBan: string, payload: TableInput) => Promise<{ ok: boolean; message: string }>;
+  deleteTable: (maBan: string) => Promise<{ ok: boolean; message: string }>;
+  cancelReservation: (
+    maPhieuDat: string,
+    payload?: CancelReservationInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  upsertStaff: (
+    payload: UpsertStaffInput,
+    targetStaffId?: string,
+  ) => Promise<{ ok: boolean; message: string }>;
+  upsertShiftDefinition: (
+    payload: UpsertShiftDefinitionInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  settleMonthlyPayroll: (
+    payload: SettlePayrollInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  recordCashflowEntry: (
+    payload: ManualCashflowInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  paySupplierDebt: (
+    maNhaCungCap: string,
+    payload: PaySupplierDebtInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  adjustInventoryStock: (
+    payload: AdjustInventoryInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  updateStaffAccount: (
+    maTaiKhoan: string,
+    payload: UpdateAccountInput,
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 let bootPromise: Promise<void> | null = null;
@@ -276,6 +345,80 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           error: err instanceof Error ? err.message : String(err),
         });
       });
+  };
+
+  /**
+   * Gọi REST endpoint riêng trước (chuẩn hóa, tránh ghi đè snapshot);
+   * nếu server Render chưa deploy route mới (404 route not found) hoặc thiết bị đang offline,
+   * tự động chạy luật nghiệp vụ thuần trên client rồi đồng bộ qua POST /api/v1/sync.
+   */
+  const executeRestWithSyncFallback = async <T,>(
+    restCall: () => Promise<ApiResult<RestMutationResponse<T>>>,
+    localMutator: (
+      snap: DatabaseSnapshot,
+      role: RoleCode | undefined | null,
+    ) => LocalMutationResult<T>,
+    successTone: 'success' | 'warning' = 'success',
+  ): Promise<{ ok: boolean; message: string }> => {
+    const { authUser, snapshot, isOffline } = get();
+    const role = authUser?.role;
+
+    const runLocalFallback = (): { ok: boolean; message: string } => {
+      const local = localMutator(get().snapshot, get().authUser?.role);
+      if (!local.ok) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'error', text: local.message } });
+        return { ok: false, message: local.message };
+      }
+      set({
+        snapshot: local.nextSnapshot,
+        lastBannerAlert: { type: successTone, text: local.message },
+      });
+      persistAndSync(local.nextSnapshot, local.actionType);
+      tingFeedback.playActionImpact().catch(() => {});
+      return { ok: true, message: local.message };
+    };
+
+    // Chặn sớm các lỗi validation / RBAC hiển nhiên trước khi gọi mạng
+    const precheck = localMutator(snapshot, role);
+    if (!precheck.ok) {
+      tingFeedback.playErrorHaptic().catch(() => {});
+      set({ lastBannerAlert: { type: 'error', text: precheck.message } });
+      return { ok: false, message: precheck.message };
+    }
+
+    if (isOffline) {
+      return runLocalFallback();
+    }
+
+    const res = await restCall();
+    if (res.ok && res.data?.data?.snapshot) {
+      const safeSnap = sanitizeSnapshotForClient(res.data.data.snapshot, role);
+      storageService.saveCachedSnapshot(safeSnap).catch(() => {});
+      tingFeedback.playActionImpact().catch(() => {});
+      set({
+        snapshot: safeSnap,
+        backendConnected: true,
+        lastSyncedAt: new Date().toISOString(),
+        lastBannerAlert: { type: successTone, text: res.data.data.message },
+      });
+      return { ok: true, message: res.data.data.message };
+    }
+
+    if (!res.ok && isRestRouteUnavailableError(res)) {
+      logJson('INFO', 'REST route unavailable on server; falling back to /api/v1/sync', {
+        status: res.status,
+        code: res.code,
+      });
+      return runLocalFallback();
+    }
+
+    const errMsg = !res.ok
+      ? res.message
+      : 'Phản hồi máy chủ thiếu dữ liệu snapshot hợp lệ.';
+    tingFeedback.playErrorHaptic().catch(() => {});
+    set({ lastBannerAlert: { type: 'error', text: errMsg } });
+    return { ok: false, message: errMsg };
   };
 
   const connectRealtimeSocket = (baseUrl: string) => {
@@ -1945,6 +2088,147 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       set({
         snapshot: next,
         lastBannerAlert: { type: locked ? 'warning' : 'success', text: msg },
+      });
+      return { ok: true, message: msg };
+    },
+
+    // ========================================================================
+    // EXTENDED MANAGEMENT ACTIONS (REST API + FALLBACK /api/v1/sync)
+    // ========================================================================
+    addArea: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.createArea(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applyAddArea(snap, role, payload),
+      );
+    },
+
+    updateArea: async (maKhuVuc, payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.updateArea(get().apiBaseUrl, get().authToken, maKhuVuc, payload),
+        (snap, role) => applyUpdateArea(snap, role, maKhuVuc, payload),
+      );
+    },
+
+    deleteArea: async (maKhuVuc) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.deleteArea(get().apiBaseUrl, get().authToken, maKhuVuc),
+        (snap, role) => applyDeleteArea(snap, role, maKhuVuc),
+      );
+    },
+
+    addTable: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.createTable(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applyAddTable(snap, role, payload),
+      );
+    },
+
+    updateTable: async (maBan, payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.updateTable(get().apiBaseUrl, get().authToken, maBan, payload),
+        (snap, role) => applyUpdateTable(snap, role, maBan, payload),
+      );
+    },
+
+    deleteTable: async (maBan) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.deleteTable(get().apiBaseUrl, get().authToken, maBan),
+        (snap, role) => applyDeleteTable(snap, role, maBan),
+      );
+    },
+
+    cancelReservation: async (maPhieuDat, payload = {}) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.cancelReservation(get().apiBaseUrl, get().authToken, maPhieuDat, payload),
+        (snap, role) => applyCancelReservation(snap, role, maPhieuDat, payload),
+        'warning',
+      );
+    },
+
+    upsertStaff: async (payload, targetStaffId) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.upsertStaff(get().apiBaseUrl, get().authToken, payload, targetStaffId),
+        (snap, role) => applyUpsertStaff(snap, role, payload, targetStaffId),
+      );
+    },
+
+    upsertShiftDefinition: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.upsertShiftDefinition(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applyUpsertShiftDefinition(snap, role, payload),
+      );
+    },
+
+    settleMonthlyPayroll: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.settleMonthlyPayroll(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applySettleMonthlyPayroll(snap, role, payload),
+      );
+    },
+
+    recordCashflowEntry: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.recordCashflowEntry(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applyRecordCashflowEntry(snap, role, payload),
+      );
+    },
+
+    paySupplierDebt: async (maNhaCungCap, payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.paySupplierDebt(get().apiBaseUrl, get().authToken, maNhaCungCap, payload),
+        (snap, role) => applyPaySupplierDebt(snap, role, maNhaCungCap, payload),
+      );
+    },
+
+    adjustInventoryStock: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.adjustInventoryStock(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applyAdjustInventoryStock(snap, role, payload),
+      );
+    },
+
+    updateStaffAccount: async (maTaiKhoan, payload) => {
+      const { authUser, snapshot, isOffline, apiBaseUrl, authToken } = get();
+      if (authUser?.role !== 'Owner') {
+        const msg = '[CHẶN BẢO MẬT 403] Chỉ Chủ nhà hàng được phép cập nhật vai trò hoặc đặt lại mật khẩu.';
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'error', text: msg } });
+        return { ok: false, message: msg };
+      }
+
+      const precheck = validateUpdateAccountInput(snapshot, authUser.ma_tai_khoan, maTaiKhoan, payload);
+      if (!precheck.ok) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'error', text: precheck.message } });
+        return { ok: false, message: precheck.message };
+      }
+
+      if (isOffline) {
+        const msg = 'Cần kết nối máy chủ để cập nhật vai trò hoặc đặt lại mật khẩu tài khoản.';
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'warning', text: msg } });
+        return { ok: false, message: msg };
+      }
+
+      const res = await apiClient.updateAccount(apiBaseUrl, authToken, maTaiKhoan, payload);
+      if (!res.ok) {
+        const friendly = isRestRouteUnavailableError(res)
+          ? 'Máy chủ chưa cập nhật endpoint PATCH /api/v1/accounts/:id. Vui lòng deploy bản Backend mới.'
+          : res.message;
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'error', text: friendly } });
+        return { ok: false, message: friendly };
+      }
+
+      const safeSnap = sanitizeSnapshotForClient(res.data.data.snapshot, authUser.role);
+      storageService.saveCachedSnapshot(safeSnap).catch(() => {});
+      tingFeedback.playActionImpact().catch(() => {});
+      const msg = res.data.data.message;
+      set({
+        snapshot: safeSnap,
+        backendConnected: true,
+        lastSyncedAt: new Date().toISOString(),
+        lastBannerAlert: { type: 'success', text: msg },
       });
       return { ok: true, message: msg };
     },

@@ -8,13 +8,14 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Bell, BellRing, Check, LayoutGrid } from 'lucide-react-native';
+import { Bell, BellRing, Check, LayoutGrid, SlidersHorizontal } from 'lucide-react-native';
 import type { Ban, TableStatus } from '@/types/database';
 import {
   canOperateFloorRole,
   canReleaseTableWithDeleteButton,
   getGuestRequestLabel,
 } from '@/domain/businessRules';
+import { canManageSpaceRole } from '@/domain/managementRules';
 import { useMobileStore } from '@/store/useMobileStore';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
@@ -27,12 +28,14 @@ import { TableTile } from '@/components/domain/TableTile';
 import { TableActionsModal } from '@/components/domain/TableActionsModal';
 import { OpenTableModal } from '@/components/domain/OpenTableModal';
 import { ReservationModal } from '@/components/domain/ReservationModal';
+import { ManageSpaceModal } from '@/components/domain/ManageSpaceModal';
 
 export default function FloorMapScreen() {
   const router = useRouter();
   const authUser = useMobileStore((s) => s.authUser);
   const snapshot = useMobileStore((s) => s.snapshot);
   const canOperateFloor = canOperateFloorRole(authUser?.role);
+  const canManageSpace = canManageSpaceRole(authUser?.role);
   const hasLoadedSnapshot = useMobileStore((s) => s.hasLoadedSnapshot);
   const tingNotifications = useMobileStore((s) => s.tingNotifications);
   const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
@@ -40,10 +43,17 @@ export default function FloorMapScreen() {
   const resolveGuestQrRequest = useMobileStore((s) => s.resolveGuestQrRequest);
   const openTableSession = useMobileStore((s) => s.openTableSession);
   const createReservation = useMobileStore((s) => s.createReservation);
+  const cancelReservation = useMobileStore((s) => s.cancelReservation);
   const transferOrMergeTable = useMobileStore((s) => s.transferOrMergeTable);
   const detachMergedTable = useMobileStore((s) => s.detachMergedTable);
   const cancelEmptyTableSession = useMobileStore((s) => s.cancelEmptyTableSession);
   const deleteReleaseTableSession = useMobileStore((s) => s.deleteReleaseTableSession);
+  const addArea = useMobileStore((s) => s.addArea);
+  const updateArea = useMobileStore((s) => s.updateArea);
+  const deleteArea = useMobileStore((s) => s.deleteArea);
+  const addTable = useMobileStore((s) => s.addTable);
+  const updateTable = useMobileStore((s) => s.updateTable);
+  const deleteTable = useMobileStore((s) => s.deleteTable);
   const setQrLockedTableId = useMobileStore((s) => s.setQrLockedTableId);
 
   const [selectedAreaId, setSelectedAreaId] = useState<string>('ALL');
@@ -53,6 +63,7 @@ export default function FloorMapScreen() {
   const [actionTable, setActionTable] = useState<Ban | null>(null);
   const [openModalTable, setOpenModalTable] = useState<Ban | null>(null);
   const [reserveModalTable, setReserveModalTable] = useState<Ban | null>(null);
+  const [spaceModalOpen, setSpaceModalOpen] = useState(false);
 
   const unreadTings = useMemo(
     () => tingNotifications.filter((t) => !t.da_doc),
@@ -167,10 +178,21 @@ export default function FloorMapScreen() {
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.header}>
-        <Text style={typography.h1}>Sơ đồ bàn thời gian thực</Text>
+        <View style={styles.inlineRow}>
+          <Text style={[typography.h1, { flex: 1 }]}>Sơ đồ bàn thời gian thực</Text>
+          {canManageSpace ? (
+            <AppButton
+              label="Sảnh & Bàn"
+              variant="secondary"
+              compact
+              icon={<SlidersHorizontal size={14} color={colors.ink} />}
+              onPress={() => setSpaceModalOpen(true)}
+            />
+          ) : null}
+        </View>
         <Text style={[typography.caption, { color: colors.inkMuted }]}>
           {canOperateFloor
-            ? 'Chạm vào bàn để mở bàn, gọi món, chuyển/ghép bàn hoặc bấm DELETE giải phóng bàn.'
+            ? 'Chạm vào bàn để mở bàn, gọi món, hủy đặt bàn hoàn cọc, chuyển/ghép hoặc bấm DELETE.'
             : 'Chế độ Chỉ đọc: chạm vào bàn để theo dõi món đang phục vụ và hóa đơn.'}
         </Text>
       </View>
@@ -387,6 +409,7 @@ export default function FloorMapScreen() {
         onDetachChild={(childId) => detachMergedTable(childId)}
         onCloseEmptyTable={(id) => cancelEmptyTableSession(id)}
         onDeleteRelease={(id) => deleteReleaseTableSession(id)}
+        onCancelReservation={(maPhieuDat, payload) => cancelReservation(maPhieuDat, payload)}
       />
 
       <OpenTableModal
@@ -409,6 +432,18 @@ export default function FloorMapScreen() {
         table={reserveModalTable}
         onClose={() => setReserveModalTable(null)}
         onConfirm={(payload) => createReservation(payload)}
+      />
+
+      <ManageSpaceModal
+        visible={spaceModalOpen}
+        snapshot={snapshot}
+        onClose={() => setSpaceModalOpen(false)}
+        onAddArea={addArea}
+        onUpdateArea={updateArea}
+        onDeleteArea={deleteArea}
+        onAddTable={addTable}
+        onUpdateTable={updateTable}
+        onDeleteTable={deleteTable}
       />
     </ScrollView>
   );
