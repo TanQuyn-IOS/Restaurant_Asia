@@ -32,6 +32,7 @@ import {
   type CreateStaffAccountInput,
 } from '../src/lib/staffAccount';
 import { DatabaseSnapshot, RoleCode, TingNotification } from '../src/types/database';
+import { mergeClientSnapshotForSync, sanitizeSnapshotForRole } from './syncHelpers';
 
 dotenv.config();
 
@@ -134,50 +135,31 @@ function requireRole(allowedRoles: RoleCode[], customErrorMsg?: string) {
   };
 }
 
-/** Lọc dữ liệu nhạy cảm trên snapshot trước khi trả về client theo đúng vai trò đã xác thực. */
-function sanitizeSnapshotForRole(snapshot: DatabaseSnapshot, role: RoleCode | null): DatabaseSnapshot {
-  const maskedAccounts = snapshot.tbl_tai_khoan.map((tk) => ({
-    ...tk,
-    mat_khau_hash: '••••••••',
-  }));
-
-  if (role === 'Owner') {
-    return {
-      ...snapshot,
-      tbl_tai_khoan: maskedAccounts,
-    };
-  }
-
-  if (!role || role === 'GuestQR') {
-    // Khách vãng lai / Mobile QR chưa đăng nhập chỉ nhận dữ liệu cần thiết (bàn, menu, order, KDS)
-    return {
-      ...snapshot,
-      tbl_tai_khoan: [],
-      tbl_bang_luong: [],
-      tbl_so_quy_dong_tien: [],
-      tbl_nha_cung_cap: [],
-      tbl_phieu_nhap_hang: [],
-      tbl_chi_tiet_phieu_nhap: [],
-      tbl_nguyen_lieu: snapshot.tbl_nguyen_lieu.map((nl) => ({
-        ...nl,
-        don_gia_nhap_bq: 0,
-      })),
-    };
-  }
-
-  // Nhân viên nội bộ phi-Chủ (Manager, Waitstaff, Kitchen, Cashier, HR) — FR-19 ẩn toàn bộ tài chính & giá vốn
-  return {
-    ...snapshot,
-    tbl_tai_khoan: role === 'Manager' ? maskedAccounts : [],
-    tbl_so_quy_dong_tien: [],
-    tbl_nha_cung_cap: [],
-    tbl_phieu_nhap_hang: [],
-    tbl_chi_tiet_phieu_nhap: [],
-    tbl_nguyen_lieu: snapshot.tbl_nguyen_lieu.map((nl) => ({
-      ...nl,
-      don_gia_nhap_bq: 0,
-    })),
+/** Phát realtime tới từng socket, lọc theo đúng vai trò nếu client khai báo auth handshake. */
+function emitStateUpdated(
+  merged: DatabaseSnapshot,
+  meta: { actionType?: string; tingAlert?: TingNotification | null },
+  excludeSocketId?: string,
+): void {
+  const timestamp = new Date().toISOString();
+  const maskedFallback = {
+    ...merged,
+    tbl_tai_khoan: merged.tbl_tai_khoan.map((tk) => ({ ...tk, mat_khau_hash: '••••••••' })),
   };
+
+  for (const sock of io.sockets.sockets.values()) {
+    if (excludeSocketId && sock.id === excludeSocketId) continue;
+    const socketRole = sock.data?.socketRole as RoleCode | null | undefined;
+    const snapshotForSocket =
+      socketRole !== undefined ? sanitizeSnapshotForRole(merged, socketRole) : maskedFallback;
+
+    sock.emit('acrms:state_updated', {
+      snapshot: snapshotForSocket,
+      actionType: meta.actionType || 'SYNC_STATE',
+      tingAlert: meta.tingAlert || null,
+      timestamp,
+    });
+  }
 }
 
 // 1. Health Check Endpoint (dùng cho Render Health Check)
@@ -448,50 +430,14 @@ app.post('/api/v1/sync', async (req: AuthedRequest, res: Response) => {
       return;
     }
 
-    // Bảo vệ các bảng nhạy cảm trên server không bị ghi đè rỗng bởi client phi-Chủ / QR
+    // Bảo vệ các bảng nhạy cảm trên server & giữ đúng giá vốn + bút toán ThuHoaDon/ThuTienCoc
     const serverCurrent = getCurrentSnapshot();
     const role = req.authUser?.role ?? null;
-    const merged: DatabaseSnapshot = {
-      ...snapshot,
-      tbl_tai_khoan: serverCurrent.tbl_tai_khoan,
-      ...(role !== 'Owner'
-        ? {
-            tbl_so_quy_dong_tien:
-              snapshot.tbl_so_quy_dong_tien.length >= serverCurrent.tbl_so_quy_dong_tien.length
-                ? snapshot.tbl_so_quy_dong_tien
-                : serverCurrent.tbl_so_quy_dong_tien,
-            tbl_nha_cung_cap:
-              snapshot.tbl_nha_cung_cap.length > 0
-                ? snapshot.tbl_nha_cung_cap
-                : serverCurrent.tbl_nha_cung_cap,
-            tbl_phieu_nhap_hang:
-              snapshot.tbl_phieu_nhap_hang.length > 0
-                ? snapshot.tbl_phieu_nhap_hang
-                : serverCurrent.tbl_phieu_nhap_hang,
-            tbl_chi_tiet_phieu_nhap:
-              snapshot.tbl_chi_tiet_phieu_nhap.length > 0
-                ? snapshot.tbl_chi_tiet_phieu_nhap
-                : serverCurrent.tbl_chi_tiet_phieu_nhap,
-            tbl_bang_luong:
-              snapshot.tbl_bang_luong.length > 0
-                ? snapshot.tbl_bang_luong
-                : serverCurrent.tbl_bang_luong,
-          }
-        : {}),
-    };
+    const merged = mergeClientSnapshotForSync(serverCurrent, snapshot, role);
 
     await persistSnapshotToMySql(merged);
 
-    // Phát sự kiện Realtime qua Socket.io (ẩn mật khẩu băm)
-    io.emit('acrms:state_updated', {
-      snapshot: {
-        ...merged,
-        tbl_tai_khoan: merged.tbl_tai_khoan.map((tk) => ({ ...tk, mat_khau_hash: '••••••••' })),
-      },
-      actionType: actionType || 'SYNC_STATE',
-      tingAlert: tingAlert || null,
-      timestamp: new Date().toISOString(),
-    });
+    emitStateUpdated(merged, { actionType, tingAlert });
 
     res.json({
       status: 'synced',
@@ -527,6 +473,17 @@ app.post(
 // SOCKET.IO REALTIME HUB (Phục vụ ↔ Bếp KDS ↔ Thu ngân ↔ Mobile QR)
 // ============================================================================
 io.on('connection', (socket) => {
+  const handshakeAuth = socket.handshake?.auth as { token?: string; role?: string } | undefined;
+  if (handshakeAuth?.token) {
+    const verified = verifyAuthToken(String(handshakeAuth.token));
+    const acc = verified
+      ? getCurrentSnapshot().tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === verified.ma_tai_khoan)
+      : undefined;
+    socket.data.socketRole = verified && acc && !acc.trang_thai_khoa ? verified.role : 'GuestQR';
+  } else if (handshakeAuth?.role === 'GuestQR') {
+    socket.data.socketRole = 'GuestQR';
+  }
+
   socket.on('acrms:push_update', async (payload: {
     snapshot: DatabaseSnapshot;
     actionType?: string;
@@ -534,19 +491,20 @@ io.on('connection', (socket) => {
   }) => {
     if (payload?.snapshot?.tbl_ban) {
       const serverCurrent = getCurrentSnapshot();
-      const safeMerge: DatabaseSnapshot = {
-        ...payload.snapshot,
-        tbl_tai_khoan: serverCurrent.tbl_tai_khoan,
-      };
+      const socketRole = (socket.data?.socketRole as RoleCode | undefined) ?? null;
+      const safeMerge =
+        socketRole !== undefined && socketRole !== null
+          ? mergeClientSnapshotForSync(serverCurrent, payload.snapshot, socketRole)
+          : {
+              ...payload.snapshot,
+              tbl_tai_khoan: serverCurrent.tbl_tai_khoan,
+            };
       await persistSnapshotToMySql(safeMerge);
-      socket.broadcast.emit('acrms:state_updated', {
-        ...payload,
-        snapshot: {
-          ...safeMerge,
-          tbl_tai_khoan: safeMerge.tbl_tai_khoan.map((tk) => ({ ...tk, mat_khau_hash: '••••••••' })),
-        },
-        timestamp: new Date().toISOString(),
-      });
+      emitStateUpdated(
+        safeMerge,
+        { actionType: payload.actionType, tingAlert: payload.tingAlert },
+        socket.id,
+      );
     }
   });
 });
