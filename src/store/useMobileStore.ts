@@ -257,6 +257,48 @@ interface MobileStoreState {
 
 let bootPromise: Promise<void> | null = null;
 
+/**
+ * Bảo vệ các bảng nhạy cảm độc quyền của Owner trên Mobile trước các gói broadcast
+ * bị lọc thiếu từ server phiên bản cũ (tránh xóa trắng Sổ quỹ / NCC / Tài khoản / Giá vốn).
+ */
+function preserveOwnerSensitiveTables(
+  incoming: DatabaseSnapshot,
+  prev: DatabaseSnapshot,
+  role: RoleCode | null | undefined,
+): DatabaseSnapshot {
+  if (role !== 'Owner') return incoming;
+  const next = { ...incoming };
+  if (next.tbl_tai_khoan.length === 0 && prev.tbl_tai_khoan.length > 0) {
+    next.tbl_tai_khoan = prev.tbl_tai_khoan;
+  }
+  if (next.tbl_so_quy_dong_tien.length === 0 && prev.tbl_so_quy_dong_tien.length > 0) {
+    next.tbl_so_quy_dong_tien = prev.tbl_so_quy_dong_tien;
+  }
+  if (next.tbl_nha_cung_cap.length === 0 && prev.tbl_nha_cung_cap.length > 0) {
+    next.tbl_nha_cung_cap = prev.tbl_nha_cung_cap;
+  }
+  if (next.tbl_phieu_nhap_hang.length === 0 && prev.tbl_phieu_nhap_hang.length > 0) {
+    next.tbl_phieu_nhap_hang = prev.tbl_phieu_nhap_hang;
+  }
+  if (next.tbl_chi_tiet_phieu_nhap.length === 0 && prev.tbl_chi_tiet_phieu_nhap.length > 0) {
+    next.tbl_chi_tiet_phieu_nhap = prev.tbl_chi_tiet_phieu_nhap;
+  }
+  if (
+    next.tbl_nguyen_lieu.length > 0 &&
+    next.tbl_nguyen_lieu.every((nl) => Number(nl.don_gia_nhap_bq) === 0) &&
+    prev.tbl_nguyen_lieu.some((nl) => Number(nl.don_gia_nhap_bq) > 0)
+  ) {
+    const prevCostMap = new Map(
+      prev.tbl_nguyen_lieu.map((nl) => [nl.ma_nguyen_lieu, nl.don_gia_nhap_bq]),
+    );
+    next.tbl_nguyen_lieu = next.tbl_nguyen_lieu.map((nl) => ({
+      ...nl,
+      don_gia_nhap_bq: prevCostMap.get(nl.ma_nguyen_lieu) ?? nl.don_gia_nhap_bq,
+    }));
+  }
+  return next;
+}
+
 export const useMobileStore = create<MobileStoreState>((set, get) => {
   const requireFloorPermission = (): boolean => {
     const role = get().authUser?.role;
@@ -393,7 +435,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     const res = await restCall();
     if (res.ok && res.data?.data?.snapshot) {
-      const safeSnap = sanitizeSnapshotForClient(res.data.data.snapshot, role);
+      const currentRole = get().authUser?.role;
+      const safeSnap = preserveOwnerSensitiveTables(
+        sanitizeSnapshotForClient(res.data.data.snapshot, currentRole),
+        get().snapshot,
+        currentRole,
+      );
       storageService.saveCachedSnapshot(safeSnap).catch(() => {});
       tingFeedback.playActionImpact().catch(() => {});
       set({
@@ -433,9 +480,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         },
         onStateUpdated: (payload) => {
           if (!payload?.snapshot?.tbl_ban) return;
-          const sanitizedSnapshot = sanitizeSnapshotForClient(
-            payload.snapshot,
-            get().authUser?.role ?? 'GuestQR',
+          const currentRole = get().authUser?.role ?? 'GuestQR';
+          const prevSnap = get().snapshot;
+          const sanitizedSnapshot = preserveOwnerSensitiveTables(
+            sanitizeSnapshotForClient(payload.snapshot, currentRole),
+            prevSnap,
+            currentRole,
           );
           storageService.saveCachedSnapshot(sanitizedSnapshot).catch(() => {});
 
@@ -826,6 +876,17 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         });
         return false;
       }
+      const area = next.tbl_khu_vuc.find((k) => k.ma_khu_vuc === ban.ma_khu_vuc);
+      if (area?.trang_thai === 'BaoTri') {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: `Khu vực "${area.ten_khu_vuc}" đang tạm đóng Bảo trì, không thể đặt bàn mới.`,
+          },
+        });
+        return false;
+      }
 
       const nowStr = toSqlTimestamp();
       const trimmedPhone = payload.so_dien_thoai.trim();
@@ -926,6 +987,17 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           lastBannerAlert: {
             type: 'error',
             text: `${ban.ten_ban} đang có phiên phục vụ mở, không thể mở trùng!`,
+          },
+        });
+        return false;
+      }
+      const area = next.tbl_khu_vuc.find((k) => k.ma_khu_vuc === ban.ma_khu_vuc);
+      if (ban.trang_thai_ban === 'Trong' && area?.trang_thai === 'BaoTri') {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: `Khu vực "${area.ten_khu_vuc}" đang tạm đóng Bảo trì, không thể mở bàn mới.`,
           },
         });
         return false;
@@ -1895,7 +1967,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     // MOD-M08: ĐỘC QUYỀN CHỦ — SỔ QUỸ DÒNG TIỀN, NHẬP KHO & TÀI KHOẢN RBAC
     // =========================================================================
     fetchOwnerCashflowReport: async () => {
-      const { apiBaseUrl, authToken, snapshot } = get();
+      const { apiBaseUrl, authToken } = get();
       const res = await apiClient.fetchOwnerCashflow(apiBaseUrl, authToken);
 
       if (!res.ok) {
@@ -1911,7 +1983,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return { ok: false, status: res.status, message: res.message };
       }
 
-      const next = cloneSnapshot(snapshot);
+      // Đọc snapshot mới nhất SAU await để không ghi đè tbl_tai_khoan vừa tải bởi refreshStateFromServer
+      const next = cloneSnapshot(get().snapshot);
       next.tbl_so_quy_dong_tien = res.data.data.soQuy;
       next.tbl_phieu_nhap_hang = res.data.data.phieuNhap;
       next.tbl_hoa_don = res.data.data.hoaDon;
@@ -2054,7 +2127,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     toggleStaffAccountLock: async (maTaiKhoan) => {
-      const { apiBaseUrl, authToken, authUser, snapshot } = get();
+      const { apiBaseUrl, authToken, authUser } = get();
       if (authUser?.role !== 'Owner') {
         const msg = '[CHẶN BẢO MẬT 403] Chỉ Chủ nhà hàng được khóa/mở khóa tài khoản nội bộ.';
         tingFeedback.playErrorHaptic().catch(() => {});
@@ -2074,7 +2147,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return { ok: false, message: res.message };
       }
 
-      const next = cloneSnapshot(snapshot);
+      const next = cloneSnapshot(get().snapshot);
       const target = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === maTaiKhoan);
       if (target) {
         target.trang_thai_khoa = res.data.data.trang_thai_khoa;

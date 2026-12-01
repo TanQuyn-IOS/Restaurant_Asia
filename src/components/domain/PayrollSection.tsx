@@ -147,26 +147,24 @@ export function PayrollSection({
 
         {canSettle && summary.unpaidCount > 0 ? (
           <View style={styles.settleBox}>
-            {role === 'Owner' ? (
-              <View style={styles.channelRow}>
-                {(['TaiKhoanNganHang', 'TienMat'] as const).map((ch) => (
-                  <Pressable
-                    key={ch}
-                    onPress={() => setFundChannel(ch)}
-                    style={[styles.channelChip, fundChannel === ch && styles.channelChipActive]}
+            <View style={styles.channelRow}>
+              {(['TaiKhoanNganHang', 'TienMat'] as const).map((ch) => (
+                <Pressable
+                  key={ch}
+                  onPress={() => setFundChannel(ch)}
+                  style={[styles.channelChip, fundChannel === ch && styles.channelChipActive]}
+                >
+                  <Text
+                    style={[
+                      typography.captionBold,
+                      fundChannel === ch && { color: colors.white },
+                    ]}
                   >
-                    <Text
-                      style={[
-                        typography.captionBold,
-                        fundChannel === ch && { color: colors.white },
-                      ]}
-                    >
-                      {ch === 'TaiKhoanNganHang' ? 'Chi qua Ngân hàng' : 'Chi Tiền mặt'}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
+                    {ch === 'TaiKhoanNganHang' ? 'Chi qua Ngân hàng' : 'Chi Tiền mặt'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
 
             <AppButton
               label={`Chốt & chi trả lương ${selectedMonth} (${formatVnd(unpaidTotal)})`}

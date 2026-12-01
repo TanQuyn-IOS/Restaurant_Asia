@@ -12,6 +12,12 @@
 - **Kiểm thử (`__tests__/managementRestAndRules.test.ts`)**:
   - Bổ sung unit & integration tests bao phủ toàn bộ quy tắc domain mới, 14 phương thức REST của `apiClient` và cơ chế fallback `/api/v1/sync` trong `useMobileStore`.
 
+### Fixed
+- **Vá logic Bảng lương, Hoàn cọc, Đồng bộ nhân sự và Bảo vệ dữ liệu Owner (`src/domain/managementRules.ts`, `src/store/useMobileStore.ts`, `app/(staff)/owner.tsx`, `src/components/domain/PayrollSection.tsx`)**:
+  - Sửa lỗi trừ đúp ngày nghỉ `DangNghi`/`SapNghi` và giữ đúng giờ ca tùy chỉnh trong `calculateMobilePayrollSummary` sau khi chốt bảng lương; mở bộ chọn kênh quỹ (`TienMat` / `TaiKhoanNganHang`) và hạch toán đầy đủ bút toán `ChiLuong` (cho `HR`) cũng như `ChiVanHanhKhac` hoàn cọc đặt bàn (cho `Waitstaff`/`Manager`) khi chạy fallback `/api/v1/sync` hoặc offline.
+  - Bảo vệ toàn bộ các bảng độc quyền của `Owner` (`tbl_tai_khoan`, `tbl_so_quy_dong_tien`, `tbl_nha_cung_cap`, `tbl_phieu_nhap_hang`, `don_gia_nhap_bq`) trước các gói broadcast thiếu dữ liệu hoặc race condition khi tải song song trên màn `Owner`.
+  - Đồng bộ vai trò tài khoản khi `Owner` đổi chức vụ nhân sự, tự khóa tài khoản khi chuyển `DaNghiViec`, và chặn mở/đặt/chuyển khu vực bàn đang phục vụ hoặc khu vực đang `BaoTri`.
+
 ## [1.0.0] - 2026-12-01
 
 ### Added

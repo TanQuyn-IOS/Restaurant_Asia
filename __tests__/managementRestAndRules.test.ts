@@ -845,4 +845,263 @@ describe('Mobile REST API Client & Store Fallback Integration', () => {
     expect(updAcc.ok).toBe(false);
     expect(updAcc.message).toContain('PATCH /api/v1/accounts/:id');
   });
+
+  it('preserves Owner tbl_tai_khoan when fetchOwnerCashflowReport resolves after concurrent state refresh', async () => {
+    const { useMobileStore } = await import('@/store/useMobileStore');
+    const emptyAccountsSnap: DatabaseSnapshot = {
+      ...createFixtureSnapshot(),
+      tbl_tai_khoan: [],
+    };
+    const fullSnap = createFixtureSnapshot();
+
+    useMobileStore.setState({
+      apiBaseUrl: 'https://example.test',
+      authUser: OWNER_USER,
+      authToken: 'jwt-owner',
+      isOffline: false,
+      snapshot: emptyAccountsSnap,
+    });
+
+    type CashflowApiRes = Awaited<ReturnType<typeof apiClient.fetchOwnerCashflow>>;
+    let resolveCashflow: ((value: CashflowApiRes) => void) | null = null;
+    vi.spyOn(apiClient, 'fetchOwnerCashflow').mockImplementationOnce(
+      () =>
+        new Promise<CashflowApiRes>((resolve) => {
+          resolveCashflow = resolve;
+        }),
+    );
+
+    // 1. Owner screen starts fetchOwnerCashflowReport while snapshot.tbl_tai_khoan is still []
+    const cashflowPromise = useMobileStore.getState().fetchOwnerCashflowReport();
+
+    // 2. Concurrent refreshStateFromServer populates full snapshot with accounts
+    useMobileStore.setState({ snapshot: fullSnap });
+
+    // 3. Cashflow request resolves afterwards
+    resolveCashflow!({
+      ok: true,
+      status: 200,
+      data: {
+        data: {
+          soQuy: fullSnap.tbl_so_quy_dong_tien,
+          phieuNhap: fullSnap.tbl_phieu_nhap_hang,
+          hoaDon: fullSnap.tbl_hoa_don,
+        },
+      },
+    });
+    const res = await cashflowPromise;
+    expect(res.ok).toBe(true);
+    // Regression guard: tbl_tai_khoan must NOT be wiped back to []
+    expect(useMobileStore.getState().snapshot.tbl_tai_khoan).toHaveLength(
+      fullSnap.tbl_tai_khoan.length,
+    );
+  });
+
+  it('prevents double-deducting SapNghi/DangNghi leaves after settlement, preserves custom shift hours, and records ledger outflows for HR & Waitstaff', () => {
+    const snap = createFixtureSnapshot();
+
+    // 1. Add a custom 4h shift CA-GAY and assign to NV-03 (who also has SapNghi leave NP-01 on 2026-11-25)
+    const addShift = applyUpsertShiftDefinition(snap, 'HR', {
+      ma_ca: 'CA-GAY',
+      ten_ca: 'Ca Gãy Trưa',
+      gio_bat_dau: '10:00',
+      gio_ket_thuc: '14:00',
+      he_so_luong_ca: 1.0,
+    });
+    expect(addShift.ok).toBe(true);
+    if (!addShift.ok) return;
+
+    addShift.nextSnapshot.tbl_phan_cong_ca.push({
+      ma_phan_cong: 'PC-GAY-1',
+      ma_nhan_vien: 'NV-03',
+      ma_ca: 'CA-GAY',
+      ngay_lam_viec: '2026-11-22',
+      ma_khu_vuc_truc: 'KV-T1',
+      gio_check_in: '2026-11-22 10:00:00',
+      gio_check_out: '2026-11-22 14:00:00',
+      trang_thai_ca: 'HoanThanh',
+    });
+
+    const beforeSettle = calculateMobilePayrollSummary(
+      addShift.nextSnapshot,
+      '2026-11',
+      '2026-11-24',
+    );
+    const nv03Before = beforeSettle.rows.find((r) => r.maNhanVien === 'NV-03')!;
+    // CA-SANG (8h) + CA-TOI (6h) + CA-GAY (4h) = 18h
+    expect(nv03Before.exactHours).toBe(18);
+    expect(nv03Before.leaveDays).toBe(1);
+
+    // 2. HR settles payroll -> records ChiLuong in ledger AND subsequent summary matches exact hours & netPay
+    const prevLedgerLen = addShift.nextSnapshot.tbl_so_quy_dong_tien.length;
+    const settledByHr = applySettleMonthlyPayroll(
+      addShift.nextSnapshot,
+      'HR',
+      { thang_nam: '2026-11', hinh_thuc_quy: 'TaiKhoanNganHang' },
+      '2026-11-24',
+    );
+    expect(settledByHr.ok).toBe(true);
+    if (!settledByHr.ok) return;
+    expect(settledByHr.nextSnapshot.tbl_so_quy_dong_tien).toHaveLength(prevLedgerLen + 1);
+    expect(
+      settledByHr.nextSnapshot.tbl_so_quy_dong_tien[prevLedgerLen].loai_thu_chi,
+    ).toBe('ChiLuong');
+
+    const afterSettle = calculateMobilePayrollSummary(
+      settledByHr.nextSnapshot,
+      '2026-11',
+      '2026-11-24',
+    );
+    const nv03After = afterSettle.rows.find((r) => r.maNhanVien === 'NV-03')!;
+    expect(nv03After.exactHours).toBe(18);
+    expect(nv03After.leaveDays).toBe(1);
+    expect(nv03After.netPay).toBe(nv03Before.netPay);
+    expect(nv03After.leaveDeduction).toBe(nv03Before.leaveDeduction);
+
+    // 3. Waitstaff canceling PDB-01 with refund records ChiVanHanhKhac in ledger
+    const waiterCancel = applyCancelReservation(snap, 'Waitstaff', 'PDB-01', {
+      refundDeposit: true,
+      hinh_thuc_quy: 'TienMat',
+    });
+    expect(waiterCancel.ok).toBe(true);
+    if (!waiterCancel.ok) return;
+    expect(waiterCancel.nextSnapshot.tbl_so_quy_dong_tien).toHaveLength(2);
+    expect(waiterCancel.nextSnapshot.tbl_so_quy_dong_tien[1].so_du_quy_sau_gd).toBe(19_600_000);
+  });
+
+  it('enforces staff↔account role sync, DaNghiViec auto-lock, BaoTri floor guards, and full Owner socket protection', async () => {
+    const snap = createFixtureSnapshot();
+
+    // 1. HR cannot change chuc_vu of staff NV-03 who already has login account TK-03
+    expect(
+      applyUpsertStaff(
+        snap,
+        'HR',
+        {
+          ho_ten: 'Nguyễn Văn Thiện',
+          so_dien_thoai: '0905000003',
+          cccd: '048099000003',
+          ngay_sinh: '2000-03-10',
+          chuc_vu: 'ThuNgan',
+          luong_co_ban_ca: 240_000,
+        },
+        'NV-03',
+      ).ok,
+    ).toBe(false);
+
+    // 2. Owner changing chuc_vu -> Cashier + DaNghiViec syncs role & auto-locks TK-03
+    const ownerUpsert = applyUpsertStaff(
+      snap,
+      'Owner',
+      {
+        ho_ten: 'Nguyễn Văn Thiện',
+        so_dien_thoai: '0905000003',
+        cccd: '048099000003',
+        ngay_sinh: '2000-03-10',
+        chuc_vu: 'ThuNgan',
+        luong_co_ban_ca: 240_000,
+        trang_thai_lam_viec: 'DaNghiViec',
+      },
+      'NV-03',
+    );
+    expect(ownerUpsert.ok).toBe(true);
+    if (!ownerUpsert.ok) return;
+    const tk03 = ownerUpsert.nextSnapshot.tbl_tai_khoan.find((t) => t.ma_tai_khoan === 'TK-03')!;
+    expect(tk03.ma_vai_tro).toBe('VT-CASHIER');
+    expect(tk03.trang_thai_khoa).toBe(true);
+
+    // 3. Cannot switch KV-T1 to BaoTri while B-101 is DaDat; cannot shrink B-101 seats below 4 guests
+    expect(
+      applyUpdateArea(snap, 'Manager', 'KV-T1', {
+        ten_khu_vuc: 'Sảnh Chính Tầng 1',
+        suc_chua_toi_da: 60,
+        trang_thai: 'BaoTri',
+      }).ok,
+    ).toBe(false);
+    expect(
+      applyUpdateTable(snap, 'Manager', 'B-101', {
+        ten_ban: 'Bàn 101',
+        ma_khu_vuc: 'KV-T1',
+        loai_ban: 'Thuong',
+        so_ghe: 2,
+      }).ok,
+    ).toBe(false);
+
+    // 4. Store blocks opening/reserving tables in BaoTri area & preserves Owner sensitive tables on stripped Socket broadcast
+    const { socketService } = await import('@/services/socketClient');
+    const { useMobileStore } = await import('@/store/useMobileStore');
+    const baoTriSnap = createFixtureSnapshot();
+    baoTriSnap.tbl_khu_vuc.push({
+      ma_khu_vuc: 'KV-BT',
+      ten_khu_vuc: 'Khu Bảo Trì',
+      suc_chua_toi_da: 20,
+      mo_ta: null,
+      trang_thai: 'BaoTri',
+    });
+    baoTriSnap.tbl_ban.push({
+      ma_ban: 'B-BT01',
+      ten_ban: 'Bàn Bảo Trì 01',
+      ma_khu_vuc: 'KV-BT',
+      loai_ban: 'Thuong',
+      so_ghe: 4,
+      ma_qr_code: 'QR-ACRMS-B-BT01',
+      ma_ban_chinh: null,
+      trang_thai_ban: 'Trong',
+    });
+
+    useMobileStore.setState({
+      apiBaseUrl: 'https://example.test',
+      authUser: OWNER_USER,
+      authToken: 'jwt-owner',
+      isOffline: true,
+      snapshot: baoTriSnap,
+    });
+
+    expect(
+      useMobileStore.getState().openTableSession({ ma_ban: 'B-BT01', loai_khach: 'VangLai' }),
+    ).toBe(false);
+    expect(
+      useMobileStore.getState().createReservation({
+        ho_ten: 'Khách Test',
+        so_dien_thoai: '0905123789',
+        loai_khach: 'Thuong',
+        ma_ban: 'B-BT01',
+        thoi_gian_den: '2026-12-01 19:00',
+        so_nguoi: 2,
+        tien_dat_coc: 0,
+        ghi_chu_tiec: '',
+      }),
+    ).toBe(false);
+
+    // Trigger socket callback via setOfflineState(false) and send a GuestQR-stripped snapshot
+    vi.spyOn(apiClient, 'fetchState').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: {
+        data: baoTriSnap,
+        meta: { role: 'Owner', authenticated: true, financialHiddenByRbac: false },
+      },
+    });
+    useMobileStore.getState().setOfflineState(false);
+    const connectMock = vi.mocked(socketService.connect);
+    const latestCallbacks = connectMock.mock.calls.at(-1)?.[1];
+    expect(latestCallbacks).toBeDefined();
+
+    latestCallbacks?.onStateUpdated({
+      snapshot: {
+        ...baoTriSnap,
+        tbl_tai_khoan: [],
+        tbl_so_quy_dong_tien: [],
+        tbl_nha_cung_cap: [],
+        tbl_nguyen_lieu: baoTriSnap.tbl_nguyen_lieu.map((n) => ({ ...n, don_gia_nhap_bq: 0 })),
+      },
+      actionType: 'SYNC_STATE',
+    });
+
+    const afterSocket = useMobileStore.getState().snapshot;
+    expect(afterSocket.tbl_tai_khoan).toHaveLength(baoTriSnap.tbl_tai_khoan.length);
+    expect(afterSocket.tbl_so_quy_dong_tien).toHaveLength(baoTriSnap.tbl_so_quy_dong_tien.length);
+    expect(afterSocket.tbl_nha_cung_cap).toHaveLength(baoTriSnap.tbl_nha_cung_cap.length);
+    expect(afterSocket.tbl_nguyen_lieu[0].don_gia_nhap_bq).toBe(450_000);
+  });
 });
