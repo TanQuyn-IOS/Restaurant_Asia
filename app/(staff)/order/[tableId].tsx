@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -26,6 +26,7 @@ import type { CuisineSchool, MonAn } from '@/types/database';
 import {
   calculateCompletedOrderBill,
   canCancelOrderItem,
+  canOperateFloorRole,
   canReleaseTableWithDeleteButton,
   formatVnd,
   getCustomerGroupLabel,
@@ -58,6 +59,7 @@ export default function WaitstaffTableOrderScreen() {
   const params = useLocalSearchParams<{ tableId: string }>();
   const tableId = decodeURIComponent(String(params.tableId || ''));
 
+  const authUser = useMobileStore((s) => s.authUser);
   const snapshot = useMobileStore((s) => s.snapshot);
   const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
   const submitOrderItems = useMobileStore((s) => s.submitOrderItems);
@@ -73,6 +75,12 @@ export default function WaitstaffTableOrderScreen() {
   const [cartVisible, setCartVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  useEffect(() => {
+    setCart([]);
+    setCartVisible(false);
+  }, [tableId]);
+
+  const canOperateFloor = canOperateFloorRole(authUser?.role);
   const table = snapshot.tbl_ban.find((b) => b.ma_ban === tableId);
   const masterId = table?.ma_ban_chinh || table?.ma_ban || tableId;
   const masterTable = snapshot.tbl_ban.find((b) => b.ma_ban === masterId);
@@ -80,7 +88,7 @@ export default function WaitstaffTableOrderScreen() {
     (o) => o.ma_ban === masterId && o.trang_thai_order !== 'DaGiaiPhong',
   );
 
-  const canAddOrModify = activeOrder?.trang_thai_order === 'DangPhucVu';
+  const canAddOrModify = canOperateFloor && activeOrder?.trang_thai_order === 'DangPhucVu';
 
   const orderItems = useMemo(() => {
     if (!activeOrder) return [];
@@ -402,7 +410,7 @@ export default function WaitstaffTableOrderScreen() {
                     onPress={confirmLockBill}
                     fullWidth
                   />
-                ) : (
+                ) : canOperateFloor ? (
                   <AppButton
                     label="DELETE · Dọn sạch & Giải phóng bàn"
                     variant={deleteCheck.allowed ? 'success' : 'danger'}
@@ -415,7 +423,7 @@ export default function WaitstaffTableOrderScreen() {
                     }}
                     fullWidth
                   />
-                )}
+                ) : null}
               </AppCard>
             ) : null}
           </View>

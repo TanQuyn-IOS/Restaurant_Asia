@@ -25,6 +25,7 @@ interface TableActionsModalProps {
   visible: boolean;
   table: Ban | null;
   snapshot: DatabaseSnapshot;
+  canOperateFloor?: boolean;
   onClose: () => void;
   onOpenTable: (table: Ban) => void;
   onReserveTable: (table: Ban) => void;
@@ -39,6 +40,7 @@ export function TableActionsModal({
   visible,
   table,
   snapshot,
+  canOperateFloor = true,
   onClose,
   onOpenTable,
   onReserveTable,
@@ -114,7 +116,16 @@ export function TableActionsModal({
           </View>
 
           <ScrollView contentContainerStyle={styles.actionsWrap}>
-            {table.trang_thai_ban === 'Trong' ? (
+            {!canOperateFloor ? (
+              <View style={styles.pickerBox}>
+                <Text style={typography.caption}>
+                  Vai trò hiện tại chỉ có quyền xem sơ đồ bàn (chế độ Chỉ đọc). Chuyển sang Phục
+                  vụ, Quản lý hoặc Chủ nhà hàng để mở/chuyển/ghép/xóa bàn.
+                </Text>
+              </View>
+            ) : null}
+
+            {canOperateFloor && table.trang_thai_ban === 'Trong' ? (
               <>
                 <AppButton
                   label="Mở bàn đón khách ngay"
@@ -138,7 +149,7 @@ export function TableActionsModal({
               </>
             ) : null}
 
-            {table.trang_thai_ban === 'DaDat' ? (
+            {canOperateFloor && table.trang_thai_ban === 'DaDat' ? (
               <AppButton
                 label="Khách đã đến · Mở bàn phục vụ"
                 variant="success"
@@ -154,7 +165,11 @@ export function TableActionsModal({
             {table.trang_thai_ban === 'DangPhucVu' ? (
               <>
                 <AppButton
-                  label="Gọi món · Theo dõi & Chốt Bill"
+                  label={
+                    canOperateFloor
+                      ? 'Gọi món · Theo dõi & Chốt Bill'
+                      : 'Xem chi tiết đơn bàn (Chỉ đọc)'
+                  }
                   icon={<UtensilsCrossed size={16} color={colors.white} />}
                   onPress={() => {
                     closeAndReset();
@@ -163,62 +178,75 @@ export function TableActionsModal({
                   fullWidth
                 />
 
-                <View style={styles.inlineBtns}>
-                  <AppButton
-                    label="Chuyển bàn"
-                    variant={subMode === 'transfer' ? 'primary' : 'secondary'}
-                    compact
-                    icon={
-                      <ArrowRightLeft
-                        size={15}
-                        color={subMode === 'transfer' ? colors.white : colors.ink}
-                      />
-                    }
-                    onPress={() => setSubMode((m) => (m === 'transfer' ? 'none' : 'transfer'))}
-                    style={styles.flexBtn}
-                  />
-                  <AppButton
-                    label="Ghép thêm bàn"
-                    variant={subMode === 'merge' ? 'primary' : 'secondary'}
-                    compact
-                    icon={
-                      <Link2
-                        size={15}
-                        color={subMode === 'merge' ? colors.white : colors.ink}
-                      />
-                    }
-                    onPress={() => setSubMode((m) => (m === 'merge' ? 'none' : 'merge'))}
-                    style={styles.flexBtn}
-                  />
-                </View>
+                {canOperateFloor ? (
+                  <View style={styles.inlineBtns}>
+                    <AppButton
+                      label="Chuyển bàn"
+                      variant={subMode === 'transfer' ? 'primary' : 'secondary'}
+                      compact
+                      icon={
+                        <ArrowRightLeft
+                          size={15}
+                          color={subMode === 'transfer' ? colors.white : colors.ink}
+                        />
+                      }
+                      onPress={() => setSubMode((m) => (m === 'transfer' ? 'none' : 'transfer'))}
+                      style={styles.flexBtn}
+                    />
+                    <AppButton
+                      label="Ghép thêm bàn"
+                      variant={subMode === 'merge' ? 'primary' : 'secondary'}
+                      compact
+                      icon={
+                        <Link2
+                          size={15}
+                          color={subMode === 'merge' ? colors.white : colors.ink}
+                        />
+                      }
+                      onPress={() => setSubMode((m) => (m === 'merge' ? 'none' : 'merge'))}
+                      style={styles.flexBtn}
+                    />
+                  </View>
+                ) : null}
 
-                {subMode !== 'none' ? (
+                {canOperateFloor && subMode !== 'none' ? (
                   <View style={styles.pickerBox}>
                     <Text style={typography.captionBold}>
                       {subMode === 'transfer'
                         ? 'Chọn bàn trống để chuyển toàn bộ phiên sang:'
                         : 'Chọn bàn trống hoặc đang phục vụ để ghép vào bàn chính:'}
                     </Text>
-                    <View style={styles.chipWrap}>
-                      {(subMode === 'transfer' ? transferCandidates : mergeCandidates).map((cand) => (
-                        <Pressable
-                          key={cand.ma_ban}
-                          onPress={() => {
-                            onTransferOrMerge(table.ma_ban, cand.ma_ban, subMode);
-                            closeAndReset();
-                          }}
-                          style={styles.candChip}
-                        >
-                          <Text style={typography.captionBold}>
-                            {cand.ten_ban} ({cand.trang_thai_ban === 'Trong' ? 'Trống' : 'Đang PV'})
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
+                    {(subMode === 'transfer' ? transferCandidates : mergeCandidates).length ===
+                    0 ? (
+                      <Text style={typography.caption}>
+                        Hiện không còn bàn phù hợp khả dụng để{' '}
+                        {subMode === 'transfer' ? 'chuyển bàn' : 'ghép thêm'}.
+                      </Text>
+                    ) : (
+                      <View style={styles.chipWrap}>
+                        {(subMode === 'transfer' ? transferCandidates : mergeCandidates).map(
+                          (cand) => (
+                            <Pressable
+                              key={cand.ma_ban}
+                              onPress={() => {
+                                onTransferOrMerge(table.ma_ban, cand.ma_ban, subMode);
+                                closeAndReset();
+                              }}
+                              style={styles.candChip}
+                            >
+                              <Text style={typography.captionBold}>
+                                {cand.ten_ban} (
+                                {cand.trang_thai_ban === 'Trong' ? 'Trống' : 'Đang PV'})
+                              </Text>
+                            </Pressable>
+                          ),
+                        )}
+                      </View>
+                    )}
                   </View>
                 ) : null}
 
-                {table.ma_ban_chinh ? (
+                {canOperateFloor && table.ma_ban_chinh ? (
                   <AppButton
                     label={
                       childItemsCount > 0
@@ -261,20 +289,24 @@ export function TableActionsModal({
                   fullWidth
                 />
 
-                <AppButton
-                  label="DELETE · Dọn sạch & Giải phóng bàn"
-                  variant={deleteCheck.allowed ? 'success' : 'danger'}
-                  icon={<Trash2 size={16} color={colors.white} />}
-                  onPress={() => {
-                    onDeleteRelease(table.ma_ban);
-                    closeAndReset();
-                  }}
-                  fullWidth
-                />
-                {!deleteCheck.allowed ? (
-                  <Text style={[typography.caption, { color: colors.stServingInk }]}>
-                    {deleteCheck.reason}
-                  </Text>
+                {canOperateFloor ? (
+                  <>
+                    <AppButton
+                      label="DELETE · Dọn sạch & Giải phóng bàn"
+                      variant={deleteCheck.allowed ? 'success' : 'danger'}
+                      icon={<Trash2 size={16} color={colors.white} />}
+                      onPress={() => {
+                        onDeleteRelease(table.ma_ban);
+                        closeAndReset();
+                      }}
+                      fullWidth
+                    />
+                    {!deleteCheck.allowed ? (
+                      <Text style={[typography.caption, { color: colors.stServingInk }]}>
+                        {deleteCheck.reason}
+                      </Text>
+                    ) : null}
+                  </>
                 ) : null}
               </>
             ) : null}

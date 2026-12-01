@@ -395,3 +395,190 @@ export function getVisibleStaffTabsForRole(role: RoleCode | undefined | null): S
     owner: role === 'Owner',
   };
 }
+
+/**
+ * Vai trò được phép thao tác nghiệp vụ sảnh (mở bàn, đặt bàn, ghép/chuyển/tách, gọi món phục vụ, chốt bill, DELETE bàn).
+ * Khớp Web floorHelpers.ts: Thu ngân (Cashier), Bếp (Kitchen), Nhân sự (HR) chỉ được xem sơ đồ bàn.
+ */
+export function canOperateFloorRole(role: RoleCode | undefined | null): boolean {
+  return role === 'Owner' || role === 'Manager' || role === 'Waitstaff';
+}
+
+/** Vai trò được phép cập nhật trạng thái món trên Bếp KDS hoặc bật/tắt Còn món/Hết món. */
+export function canOperateKdsRole(role: RoleCode | undefined | null): boolean {
+  return role === 'Kitchen' || role === 'Waitstaff' || role === 'Manager' || role === 'Owner';
+}
+
+/**
+ * Ràng buộc chuyển trạng thái món KDS một chiều:
+ * ChoCheBien -> DangCheBien -> HoanThanh (hoặc ChoCheBien -> HoanThanh).
+ * Chặn double-tap Hoàn thành gây trừ định mức BOM 2 lần hoặc lùi trạng thái.
+ */
+export function canTransitionKdsDishStatus(
+  current: OrderItemStatus,
+  next: 'DangCheBien' | 'HoanThanh',
+): boolean {
+  if (next === 'DangCheBien') {
+    return current === 'ChoCheBien';
+  }
+  return current === 'ChoCheBien' || current === 'DangCheBien';
+}
+
+function pad2(num: number): string {
+  return String(num).padStart(2, '0');
+}
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(year, month - 1, day);
+  return dt.getFullYear() === year && dt.getMonth() === month - 1 && dt.getDate() === day;
+}
+
+/**
+ * Chuẩn hóa thời gian hẹn đến bàn đặt trước thành chuỗi MySQL `DATETIME` hợp lệ (`YYYY-MM-DD HH:MM:SS`).
+ * Hỗ trợ `19:00`, `19:00 hôm nay`, `DD/MM/YYYY HH:MM`, `YYYY-MM-DD HH:MM(:SS)` hoặc ISO 8601.
+ */
+export function normalizeSqlDateTimeInput(
+  rawInput: string,
+  baseDate = new Date(),
+): { ok: true; value: string } | { ok: false; message: string } {
+  const cleaned = rawInput.trim();
+  if (!cleaned) {
+    return {
+      ok: false,
+      message: 'Vui lòng nhập giờ khách đến (vd: 19:00 hoặc 2026-12-01 19:00).',
+    };
+  }
+
+  const timeOnlyMatch = cleaned.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*h[oô]m\s*nay)?$/i);
+  if (timeOnlyMatch) {
+    const hour = Number(timeOnlyMatch[1]);
+    const minute = Number(timeOnlyMatch[2]);
+    const second = Number(timeOnlyMatch[3] ?? '0');
+    if (hour > 23 || minute > 59 || second > 59) {
+      return {
+        ok: false,
+        message: 'Giờ hẹn không hợp lệ (giờ từ 00–23, phút từ 00–59).',
+      };
+    }
+    const y = baseDate.getFullYear();
+    const m = pad2(baseDate.getMonth() + 1);
+    const d = pad2(baseDate.getDate());
+    return { ok: true, value: `${y}-${m}-${d} ${pad2(hour)}:${pad2(minute)}:${pad2(second)}` };
+  }
+
+  const ymdMatch = cleaned.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (ymdMatch) {
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    const hour = Number(ymdMatch[4]);
+    const minute = Number(ymdMatch[5]);
+    const second = Number(ymdMatch[6] ?? '0');
+    if (!isValidCalendarDate(year, month, day) || hour > 23 || minute > 59 || second > 59) {
+      return {
+        ok: false,
+        message: 'Ngày giờ hẹn không hợp lệ (kiểm tra lại ngày/tháng hoặc giờ 00–23).',
+      };
+    }
+    return {
+      ok: true,
+      value: `${year}-${pad2(month)}-${pad2(day)} ${pad2(hour)}:${pad2(minute)}:${pad2(second)}`,
+    };
+  }
+
+  const dmyMatch = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
+    const month = Number(dmyMatch[2]);
+    const year = Number(dmyMatch[3]);
+    const hour = Number(dmyMatch[4]);
+    const minute = Number(dmyMatch[5]);
+    const second = Number(dmyMatch[6] ?? '0');
+    if (!isValidCalendarDate(year, month, day) || hour > 23 || minute > 59 || second > 59) {
+      return {
+        ok: false,
+        message: 'Ngày giờ hẹn định dạng DD/MM/YYYY HH:mm không hợp lệ.',
+      };
+    }
+    return {
+      ok: true,
+      value: `${year}-${pad2(month)}-${pad2(day)} ${pad2(hour)}:${pad2(minute)}:${pad2(second)}`,
+    };
+  }
+
+  return {
+    ok: false,
+    message: 'Thời gian đến chưa đúng định dạng (vd: 19:00 hoặc 2026-12-01 19:00).',
+  };
+}
+
+let entityIdCounter = 0;
+
+/**
+ * Sinh mã khóa chính chống trùng lặp ngay cả trong vòng lặp cùng 1ms,
+ * đồng thời giữ đúng giới hạn VARCHAR của MySQL (`schema_27_tables.sql`).
+ */
+export function generateEntityId(prefix: string, maxLength = 30): string {
+  entityIdCounter = (entityIdCounter + 1) % 1296;
+  const cleanPrefix = prefix.replace(/[^A-Za-z0-9_-]/g, '') || 'ID';
+  const tsPart = Date.now().toString(36).toUpperCase().slice(-5);
+  const seqPart = entityIdCounter.toString(36).toUpperCase().padStart(2, '0');
+  const rndPart = Math.floor(Math.random() * 1296)
+    .toString(36)
+    .toUpperCase()
+    .padStart(2, '0');
+  const suffix = `-${tsPart}${seqPart}${rndPart}`;
+  const headBudget = Math.max(1, maxLength - suffix.length);
+  return `${cleanPrefix.slice(0, headBudget)}${suffix}`;
+}
+
+/**
+ * Lọc bỏ bảng tài chính / giá vốn / bảng lương trên client theo RBAC (FR-19)
+ * khi nhận broadcast Socket.IO hoặc xóa sạch phiên Owner lúc đăng xuất offline.
+ */
+export function sanitizeSnapshotForClient(
+  snapshot: DatabaseSnapshot,
+  role: RoleCode | null | undefined,
+): DatabaseSnapshot {
+  const maskedAccounts = snapshot.tbl_tai_khoan.map((tk) => ({
+    ...tk,
+    mat_khau_hash: '••••••••',
+  }));
+
+  if (role === 'Owner') {
+    return {
+      ...snapshot,
+      tbl_tai_khoan: maskedAccounts,
+    };
+  }
+
+  if (!role || role === 'GuestQR') {
+    return {
+      ...snapshot,
+      tbl_tai_khoan: [],
+      tbl_bang_luong: [],
+      tbl_so_quy_dong_tien: [],
+      tbl_nha_cung_cap: [],
+      tbl_phieu_nhap_hang: [],
+      tbl_chi_tiet_phieu_nhap: [],
+      tbl_nguyen_lieu: snapshot.tbl_nguyen_lieu.map((nl) => ({
+        ...nl,
+        don_gia_nhap_bq: 0,
+      })),
+    };
+  }
+
+  return {
+    ...snapshot,
+    tbl_tai_khoan: role === 'Manager' ? maskedAccounts : [],
+    tbl_so_quy_dong_tien: [],
+    tbl_nha_cung_cap: [],
+    tbl_phieu_nhap_hang: [],
+    tbl_chi_tiet_phieu_nhap: [],
+    tbl_nguyen_lieu: snapshot.tbl_nguyen_lieu.map((nl) => ({
+      ...nl,
+      don_gia_nhap_bq: 0,
+    })),
+  };
+}

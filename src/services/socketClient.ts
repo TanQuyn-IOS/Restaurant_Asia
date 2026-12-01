@@ -17,11 +17,13 @@ interface SocketCallbacks {
 
 let activeSocket: Socket | null = null;
 let activeUrl: string | null = null;
+let activeToken: string | null = null;
 
 export const socketService = {
-  connect(baseUrl: string, callbacks: SocketCallbacks): void {
+  connect(baseUrl: string, callbacks: SocketCallbacks, authToken: string | null = null): void {
     const cleanUrl = baseUrl.replace(/\/+$/, '');
-    if (activeSocket && activeUrl === cleanUrl) {
+    const cleanToken = authToken || null;
+    if (activeSocket && activeUrl === cleanUrl && activeToken === cleanToken) {
       if (!activeSocket.connected) {
         activeSocket.connect();
       }
@@ -30,10 +32,12 @@ export const socketService = {
 
     this.disconnect();
     activeUrl = cleanUrl;
+    activeToken = cleanToken;
 
     const socket = io(cleanUrl, {
       path: '/socket.io',
       transports: ['websocket', 'polling'],
+      auth: cleanToken ? { token: cleanToken } : { role: 'GuestQR' },
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 2000,
@@ -73,6 +77,7 @@ export const socketService = {
       activeSocket.disconnect();
       activeSocket = null;
       activeUrl = null;
+      activeToken = null;
     }
   },
 

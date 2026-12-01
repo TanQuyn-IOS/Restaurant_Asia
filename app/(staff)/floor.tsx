@@ -11,6 +11,7 @@ import { useRouter } from 'expo-router';
 import { Bell, BellRing, Check, LayoutGrid } from 'lucide-react-native';
 import type { Ban } from '@/types/database';
 import {
+  canOperateFloorRole,
   canReleaseTableWithDeleteButton,
   getGuestRequestLabel,
 } from '@/domain/businessRules';
@@ -27,7 +28,9 @@ import { ReservationModal } from '@/components/domain/ReservationModal';
 
 export default function FloorMapScreen() {
   const router = useRouter();
+  const authUser = useMobileStore((s) => s.authUser);
   const snapshot = useMobileStore((s) => s.snapshot);
+  const canOperateFloor = canOperateFloorRole(authUser?.role);
   const hasLoadedSnapshot = useMobileStore((s) => s.hasLoadedSnapshot);
   const tingNotifications = useMobileStore((s) => s.tingNotifications);
   const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
@@ -203,12 +206,14 @@ export default function FloorMapScreen() {
                     <Text style={typography.caption}>{req.ghi_chu_yeu_cau}</Text>
                   ) : null}
                 </View>
-                <AppButton
-                  label="Xong"
-                  variant="success"
-                  compact
-                  onPress={() => resolveGuestQrRequest(req.ma_yeu_cau)}
-                />
+                {canOperateFloor ? (
+                  <AppButton
+                    label="Xong"
+                    variant="success"
+                    compact
+                    onPress={() => resolveGuestQrRequest(req.ma_yeu_cau)}
+                  />
+                ) : null}
               </View>
             );
           })}
@@ -313,6 +318,7 @@ export default function FloorMapScreen() {
         visible={Boolean(actionTable)}
         table={actionTable}
         snapshot={snapshot}
+        canOperateFloor={canOperateFloor}
         onClose={() => setActionTable(null)}
         onOpenTable={(t) => setOpenModalTable(t)}
         onReserveTable={(t) => setReserveModalTable(t)}

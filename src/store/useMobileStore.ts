@@ -15,13 +15,20 @@ import {
 import {
   calculateCompletedOrderBill,
   canCancelOrderItem,
+  canOperateFloorRole,
+  canOperateKdsRole,
   canReleaseTableWithDeleteButton,
+  canTransitionKdsDishStatus,
   classifyLeaveThreeState,
   cloneSnapshot,
+  generateEntityId,
+  normalizeSqlDateTimeInput,
+  sanitizeSnapshotForClient,
   toSqlTimestamp,
   validateNewPassword,
   verifyRbacPermission,
 } from '@/domain/businessRules';
+import { normalizePhoneDigits } from '@/domain/memberLookup';
 import { canConfirmCashierPayment, validateVatInvoiceFields } from '@/domain/cashierRules';
 import {
   validateCreateStaffInput,
@@ -178,6 +185,32 @@ interface MobileStoreState {
 let bootPromise: Promise<void> | null = null;
 
 export const useMobileStore = create<MobileStoreState>((set, get) => {
+  const requireFloorPermission = (): boolean => {
+    const role = get().authUser?.role;
+    if (canOperateFloorRole(role)) return true;
+    tingFeedback.playErrorHaptic().catch(() => {});
+    set({
+      lastBannerAlert: {
+        type: 'error',
+        text: `[CHẶN PHÂN QUYỀN] Vai trò '${role ?? 'GuestQR'}' chỉ có quyền xem sơ đồ bàn, không được thao tác bàn/gọi món phục vụ.`,
+      },
+    });
+    return false;
+  };
+
+  const requireKdsPermission = (): boolean => {
+    const role = get().authUser?.role;
+    if (canOperateKdsRole(role)) return true;
+    tingFeedback.playErrorHaptic().catch(() => {});
+    set({
+      lastBannerAlert: {
+        type: 'error',
+        text: `[CHẶN PHÂN QUYỀN] Vai trò '${role ?? 'GuestQR'}' không có quyền thao tác Bếp KDS.`,
+      },
+    });
+    return false;
+  };
+
   /**
    * Lưu cache cục bộ và đồng bộ lên Render qua `POST /api/v1/sync` (kèm Bearer JWT).
    * Dùng REST `/api/v1/sync` làm kênh ghi chính để backend bảo vệ bảng tài chính theo RBAC
@@ -223,49 +256,68 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           });
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        logJson('WARN', 'Snapshot sync threw unexpected error', {
+          actionType,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
   };
 
   const connectRealtimeSocket = (baseUrl: string) => {
-    socketService.connect(baseUrl, {
-      onConnect: () => {
-        set({ backendConnected: true, isWakingServer: false });
-      },
-      onDisconnect: () => {
-        // Không ghi đè mất kết nối hoàn toàn nếu REST vẫn chạy được, chỉ log sự kiện
-      },
-      onStateUpdated: (payload) => {
-        if (!payload?.snapshot?.tbl_ban) return;
-        storageService.saveCachedSnapshot(payload.snapshot).catch(() => {});
+    socketService.connect(
+      baseUrl,
+      {
+        onConnect: () => {
+          set({ backendConnected: true, isWakingServer: false });
+        },
+        onDisconnect: () => {
+          // Không ghi đè mất kết nối hoàn toàn nếu REST vẫn chạy được, chỉ log sự kiện
+        },
+        onStateUpdated: (payload) => {
+          if (!payload?.snapshot?.tbl_ban) return;
+          const sanitizedSnapshot = sanitizeSnapshotForClient(
+            payload.snapshot,
+            get().authUser?.role ?? 'GuestQR',
+          );
+          storageService.saveCachedSnapshot(sanitizedSnapshot).catch(() => {});
 
-        if (payload.tingAlert) {
-          tingFeedback.playTingHaptic().catch(() => {});
-          set((state) => {
-            const exists = state.tingNotifications.some((t) => t.id === payload.tingAlert!.id);
-            return {
-              snapshot: payload.snapshot,
+          if (payload.tingAlert) {
+            const incomingTing = payload.tingAlert;
+            const alreadyHandled = get().tingNotifications.some((t) => t.id === incomingTing.id);
+            if (!alreadyHandled) {
+              tingFeedback.playTingHaptic().catch(() => {});
+            }
+            set((state) => {
+              const exists = state.tingNotifications.some((t) => t.id === incomingTing.id);
+              return {
+                snapshot: sanitizedSnapshot,
+                hasLoadedSnapshot: true,
+                backendConnected: true,
+                lastSyncedAt: payload.timestamp || new Date().toISOString(),
+                tingNotifications: exists
+                  ? state.tingNotifications
+                  : [incomingTing, ...state.tingNotifications].slice(0, 20),
+                lastBannerAlert: exists
+                  ? state.lastBannerAlert
+                  : {
+                      type: 'ting',
+                      text: `TING! Bếp vừa xong "${incomingTing.ten_mon_an}" cho ${incomingTing.ten_ban}`,
+                    },
+              };
+            });
+          } else {
+            set({
+              snapshot: sanitizedSnapshot,
               hasLoadedSnapshot: true,
               backendConnected: true,
               lastSyncedAt: payload.timestamp || new Date().toISOString(),
-              tingNotifications: exists
-                ? state.tingNotifications
-                : [payload.tingAlert!, ...state.tingNotifications].slice(0, 20),
-              lastBannerAlert: {
-                type: 'ting',
-                text: `TING! Bếp vừa xong "${payload.tingAlert!.ten_mon_an}" cho ${payload.tingAlert!.ten_ban}`,
-              },
-            };
-          });
-        } else {
-          set({
-            snapshot: payload.snapshot,
-            hasLoadedSnapshot: true,
-            backendConnected: true,
-            lastSyncedAt: payload.timestamp || new Date().toISOString(),
-          });
-        }
+            });
+          }
+        },
       },
-    });
+      get().authToken,
+    );
   };
 
   return {
@@ -300,7 +352,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           apiBaseUrl: effectiveUrl,
           authUser: savedSession?.user ?? null,
           authToken: savedSession?.token ?? null,
-          snapshot: cachedSnapshot ?? EMPTY_DATABASE_SNAPSHOT,
+          snapshot: cachedSnapshot
+            ? sanitizeSnapshotForClient(cachedSnapshot, savedSession?.user?.role ?? 'GuestQR')
+            : EMPTY_DATABASE_SNAPSHOT,
           hasLoadedSnapshot: Boolean(cachedSnapshot),
         });
 
@@ -316,9 +370,15 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
             set({ authUser: refreshedUser, authToken: savedSession.token });
           } else if (!meRes.ok && meRes.status === 401) {
             await storageService.saveAuthSession(null);
+            const sanitizedCached = sanitizeSnapshotForClient(
+              cachedSnapshot ?? EMPTY_DATABASE_SNAPSHOT,
+              'GuestQR',
+            );
+            await storageService.saveCachedSnapshot(sanitizedCached);
             set({
               authUser: null,
               authToken: null,
+              snapshot: sanitizedCached,
               lastBannerAlert: {
                 type: 'warning',
                 text: 'Phiên đăng nhập trước đã hết hạn, vui lòng đăng nhập lại.',
@@ -466,12 +526,18 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     logoutStaff: async () => {
-      await storageService.saveAuthSession(null);
+      const scrubbed = sanitizeSnapshotForClient(get().snapshot, 'GuestQR');
+      await Promise.all([
+        storageService.saveAuthSession(null),
+        storageService.saveCachedSnapshot(scrubbed),
+      ]);
       set({
         authToken: null,
         authUser: null,
+        snapshot: scrubbed,
         lastBannerAlert: { type: 'success', text: 'Đã đăng xuất khỏi phiên làm việc.' },
       });
+      connectRealtimeSocket(get().apiBaseUrl);
       await get().refreshStateFromServer(true);
     },
 
@@ -533,7 +599,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const next = cloneSnapshot(get().snapshot);
       const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
       next.tbl_yeu_cau_khach_hang.unshift({
-        ma_yeu_cau: `YC-${Date.now().toString().slice(-4)}`,
+        ma_yeu_cau: generateEntityId('YC', 30),
         ma_ban: maBan,
         loai_yeu_cau: loaiYeuCau,
         ghi_chu_yeu_cau: ghiChu || `Khách tại ${ban?.ten_ban || maBan} yêu cầu qua Mobile QR`,
@@ -553,6 +619,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     resolveGuestQrRequest: (maYeuCau) => {
+      if (!requireFloorPermission()) return;
       const next = cloneSnapshot(get().snapshot);
       const yc = next.tbl_yeu_cau_khach_hang.find((y) => y.ma_yeu_cau === maYeuCau);
       if (!yc) return;
@@ -566,6 +633,29 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     createReservation: (payload) => {
+      if (!requireFloorPermission()) return false;
+      if (!payload.ho_ten.trim()) {
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: 'Vui lòng nhập họ tên khách đặt bàn.',
+          },
+        });
+        return false;
+      }
+
+      const normalizedArrival = normalizeSqlDateTimeInput(payload.thoi_gian_den);
+      if (!normalizedArrival.ok) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: normalizedArrival.message,
+          },
+        });
+        return false;
+      }
+
       const next = cloneSnapshot(get().snapshot);
       const ban = next.tbl_ban.find((b) => b.ma_ban === payload.ma_ban);
       if (!ban || ban.trang_thai_ban !== 'Trong') {
@@ -579,56 +669,78 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       }
 
       const nowStr = toSqlTimestamp();
-      const maKh = `KH-${Date.now().toString().slice(-5)}`;
-      next.tbl_khach_hang.push({
-        ma_khach_hang: maKh,
-        ho_ten: payload.ho_ten.trim(),
-        so_dien_thoai: payload.so_dien_thoai.trim() || null,
-        email: null,
-        loai_khach: payload.loai_khach,
-        hang_the: payload.loai_khach === 'VIP' ? 'Gold' : 'Standard',
-        diem_tich_luy: 0,
-        ngay_tao: nowStr,
-      });
+      const trimmedPhone = payload.so_dien_thoai.trim();
+      const phoneDigits = trimmedPhone ? normalizePhoneDigits(trimmedPhone) : '';
+      const existingCustomer = trimmedPhone
+        ? next.tbl_khach_hang.find((k) => {
+            if (!k.so_dien_thoai) return false;
+            const kDigits = normalizePhoneDigits(k.so_dien_thoai);
+            return (
+              k.so_dien_thoai.trim() === trimmedPhone ||
+              (phoneDigits.length >= 8 && kDigits === phoneDigits)
+            );
+          })
+        : undefined;
 
-      if (payload.loai_khach === 'Doan') {
-        next.tbl_khach_doan.push({
+      const maKh = existingCustomer
+        ? existingCustomer.ma_khach_hang
+        : generateEntityId('KH', 20);
+      if (!existingCustomer) {
+        next.tbl_khach_hang.push({
           ma_khach_hang: maKh,
-          ten_cong_ty: payload.ten_cong_ty?.trim() || payload.ho_ten.trim(),
-          nguoi_dai_dien: payload.ho_ten.trim(),
-          ma_so_thue: payload.ma_so_thue?.trim() || null,
-          dia_chi_cong_ty: null,
-          email_nhan_hoa_don: null,
-          ghi_chu_hop_dong: payload.ghi_chu_tiec || null,
+          ho_ten: payload.ho_ten.trim(),
+          so_dien_thoai: trimmedPhone || null,
+          email: null,
+          loai_khach: payload.loai_khach,
+          hang_the: payload.loai_khach === 'VIP' ? 'Gold' : 'Standard',
+          diem_tich_luy: 0,
+          ngay_tao: nowStr,
         });
       }
 
-      const maPhieu = `PDB-${Date.now().toString().slice(-4)}`;
+      if (payload.loai_khach === 'Doan') {
+        const existingGroup = next.tbl_khach_doan.find((d) => d.ma_khach_hang === maKh);
+        if (!existingGroup) {
+          next.tbl_khach_doan.push({
+            ma_khach_hang: maKh,
+            ten_cong_ty: payload.ten_cong_ty?.trim() || payload.ho_ten.trim(),
+            nguoi_dai_dien: payload.ho_ten.trim(),
+            ma_so_thue: payload.ma_so_thue?.trim() || null,
+            dia_chi_cong_ty: null,
+            email_nhan_hoa_don: null,
+            ghi_chu_hop_dong: payload.ghi_chu_tiec || null,
+          });
+        }
+      }
+
+      const maPhieu = generateEntityId('PDB', 20);
+      const depositAmount = Math.max(0, Math.round(Number(payload.tien_dat_coc) || 0));
       next.tbl_phieu_dat_ban.unshift({
         ma_phieu_dat: maPhieu,
         ma_khach_hang: maKh,
         ma_ban: payload.ma_ban,
         thoi_gian_dat: nowStr,
-        thoi_gian_den: payload.thoi_gian_den,
-        so_nguoi: payload.so_nguoi,
-        tien_dat_coc: payload.tien_dat_coc,
-        ghi_chu_tiec: payload.ghi_chu_tiec || null,
+        thoi_gian_den: normalizedArrival.value,
+        so_nguoi: Math.max(1, Math.round(Number(payload.so_nguoi) || ban.so_ghe)),
+        tien_dat_coc: depositAmount,
+        ghi_chu_tiec: payload.ghi_chu_tiec.trim() || null,
         trang_thai_dat: 'DaNhan',
       });
 
       ban.trang_thai_ban = 'DaDat';
 
-      if (payload.tien_dat_coc > 0 && next.tbl_so_quy_dong_tien.length > 0) {
+      if (depositAmount > 0) {
         const lastBalance =
-          next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 0;
+          next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ??
+          125_000_000;
         next.tbl_so_quy_dong_tien.push({
-          ma_giao_dich_quy: `SQ-COC-${Date.now().toString().slice(-4)}`,
+          ma_giao_dich_quy: generateEntityId('SQ-COC', 35),
           ngay_ghi_so: nowStr,
           loai_thu_chi: 'ThuTienCoc',
-          so_tien: payload.tien_dat_coc,
+          so_tien: depositAmount,
           hinh_thuc_quy: 'TaiKhoanNganHang',
           ma_chung_tu_goc: maPhieu,
-          so_du_quy_sau_gd: Number(lastBalance) + Number(payload.tien_dat_coc),
+          so_du_quy_sau_gd: Number(lastBalance) + depositAmount,
           dien_giai: `Thu tiền đặt cọc ${ban.ten_ban} (${payload.ho_ten.trim()})`,
         });
       }
@@ -645,6 +757,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     openTableSession: (payload) => {
+      if (!requireFloorPermission()) return false;
       const next = cloneSnapshot(get().snapshot);
       const ban = next.tbl_ban.find((b) => b.ma_ban === payload.ma_ban);
       if (!ban) return false;
@@ -659,7 +772,10 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return false;
       }
 
-      const maOrder = `ORD-${payload.ma_ban.replace(/[^A-Z0-9]/gi, '')}-${Date.now().toString().slice(-3)}`;
+      const maOrder = generateEntityId(
+        `ORD-${payload.ma_ban.replace(/[^A-Z0-9]/gi, '')}`,
+        30,
+      );
       const isVip = payload.loai_khach === 'VIP' || ban.loai_ban === 'VIP';
       const staffId = get().authUser?.ma_nhan_vien || 'NV-PV01';
 
@@ -705,6 +821,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     transferOrMergeTable: (maBanNguon, maBanDich, mode) => {
+      if (!requireFloorPermission()) return false;
       const result = applyTransferOrMergeTable(get().snapshot, maBanNguon, maBanDich, mode);
       if (!result.ok) {
         tingFeedback.playErrorHaptic().catch(() => {});
@@ -721,6 +838,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     detachMergedTable: (childTableId) => {
+      if (!requireFloorPermission()) {
+        return {
+          ok: false,
+          reason: `[CHẶN PHÂN QUYỀN] Vai trò '${get().authUser?.role ?? 'GuestQR'}' không được tách bàn.`,
+        };
+      }
       const result = applyDetachMergedTable(get().snapshot, childTableId);
       if (!result.ok) {
         tingFeedback.playErrorHaptic().catch(() => {});
@@ -737,6 +860,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     deleteReleaseTableSession: (maBan) => {
+      if (!requireFloorPermission()) return false;
       const current = get().snapshot;
       const check = canReleaseTableWithDeleteButton(current, maBan);
       if (!check.allowed) {
@@ -783,6 +907,23 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     submitOrderItems: (payload) => {
       if (payload.items.length === 0) return false;
+      if (payload.nguon_goi === 'Waitstaff' && !requireFloorPermission()) {
+        return false;
+      }
+      if (
+        payload.items.some(
+          (i) => !Number.isFinite(i.so_luong) || !Number.isInteger(i.so_luong) || i.so_luong <= 0,
+        )
+      ) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: 'Số lượng món gọi phải là số nguyên lớn hơn 0.',
+          },
+        });
+        return false;
+      }
       const next = cloneSnapshot(get().snapshot);
       const ban = next.tbl_ban.find((b) => b.ma_ban === payload.ma_ban);
       if (!ban) return false;
@@ -823,7 +964,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           return false;
         }
 
-        const maChiTiet = `CT-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5)}`;
+        const maChiTiet = generateEntityId('CT', 31);
         const noteWithOrigin = ban.ma_ban_chinh
           ? attachTableOriginTag(item.ghi_chu_mon, ban.ma_ban)
           : item.ghi_chu_mon.trim() || null;
@@ -866,6 +1007,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     cancelOrderItemBeforeCooking: (maChiTietOrder) => {
+      if (!requireFloorPermission()) return false;
       const next = cloneSnapshot(get().snapshot);
       const item = next.tbl_chi_tiet_don_goi.find((i) => i.ma_chi_tiet_order === maChiTietOrder);
       if (!item) return false;
@@ -895,6 +1037,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     markDishServedAtTable: (maChiTietOrder) => {
+      if (!requireFloorPermission()) return false;
       const next = cloneSnapshot(get().snapshot);
       const item = next.tbl_chi_tiet_don_goi.find((i) => i.ma_chi_tiet_order === maChiTietOrder);
       if (!item || item.trang_thai_mon !== 'HoanThanh') return false;
@@ -913,6 +1056,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     lockBillAndSendToCashier: (maBan) => {
+      if (!requireFloorPermission()) return false;
       const next = cloneSnapshot(get().snapshot);
       const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
       if (!ban) return false;
@@ -963,7 +1107,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const existingInvoice = next.tbl_hoa_don.find((h) => h.ma_order === order.ma_order);
       if (!existingInvoice) {
         next.tbl_hoa_don.unshift({
-          ma_hoa_don: `HD-${Date.now().toString().slice(-6)}`,
+          ma_hoa_don: generateEntityId('HD', 30),
           ma_order: order.ma_order,
           ma_khach_hang: order.ma_khach_hang,
           ma_thu_ngan: 'NV-TN01',
@@ -993,9 +1137,10 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     advanceKdsDishStatus: (maChiTietOrder, nextStatus) => {
+      if (!requireKdsPermission()) return;
       const next = cloneSnapshot(get().snapshot);
       const item = next.tbl_chi_tiet_don_goi.find((i) => i.ma_chi_tiet_order === maChiTietOrder);
-      if (!item) return;
+      if (!item || !canTransitionKdsDishStatus(item.trang_thai_mon, nextStatus)) return;
 
       const mon = next.tbl_mon_an.find((m) => m.ma_mon_an === item.ma_mon_an);
       const order = next.tbl_don_goi_mon.find((o) => o.ma_order === item.ma_order);
@@ -1042,7 +1187,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       });
 
       const tingAlert: TingNotification = {
-        id: `TING-${Date.now()}`,
+        id: generateEntityId('TING', 30),
         ma_ban: ban?.ma_ban || 'B-101',
         ten_ban: ban?.ten_ban || 'Bàn ăn',
         ten_mon_an: `${mon?.ten_mon_an || 'Món ăn'} (x${item.so_luong})`,
@@ -1063,6 +1208,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     toggleDishAvailability: (maMonAn, nextState) => {
+      if (!requireKdsPermission()) return;
       const next = cloneSnapshot(get().snapshot);
       const dish = next.tbl_mon_an.find((m) => m.ma_mon_an === maMonAn);
       if (!dish) return;
@@ -1157,7 +1303,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
       const nowStr = toSqlTimestamp();
       const tienThoi = Math.max(0, receivedAmount - dueAmount);
-      const maGD = `GD-${Date.now().toString().slice(-6)}`;
+      const maGD = generateEntityId('GD', 30);
 
       hoaDon.trang_thai_tt = 'DaThanhToan';
       hoaDon.ma_thu_ngan = authUser?.ma_nhan_vien || hoaDon.ma_thu_ngan || 'NV-TN01';
@@ -1172,7 +1318,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         so_tien_nhan: receivedAmount,
         tien_thoi: tienThoi,
         ma_tham_chieu_nh:
-          payload.phuong_thuc === 'TienMat' ? null : `VIETQR-${Date.now().toString().slice(-5)}`,
+          payload.phuong_thuc === 'TienMat' ? null : generateEntityId('VIETQR', 50),
         thoi_gian_giao_dich: nowStr,
       });
 
@@ -1193,7 +1339,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const lastBalance =
         next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 125_000_000;
       next.tbl_so_quy_dong_tien.push({
-        ma_giao_dich_quy: `SQ-HD-${Date.now().toString().slice(-5)}`,
+        ma_giao_dich_quy: generateEntityId('SQ-HD', 35),
         ngay_ghi_so: nowStr,
         loai_thu_chi: 'ThuHoaDon',
         so_tien: dueAmount,
@@ -1261,7 +1407,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       }
 
       next.tbl_phan_cong_ca.unshift({
-        ma_phan_cong: `PC-${Date.now().toString().slice(-5)}`,
+        ma_phan_cong: generateEntityId('PC', 30),
         ma_nhan_vien: payload.ma_nhan_vien,
         ma_ca: payload.ma_ca,
         ngay_lam_viec: payload.ngay_lam_viec.trim(),
@@ -1282,9 +1428,29 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     toggleShiftCheckInOut: (maPhanCong) => {
+      const authUser = get().authUser;
+      if (!authUser) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        return false;
+      }
       const next = cloneSnapshot(get().snapshot);
       const pc = next.tbl_phan_cong_ca.find((p) => p.ma_phan_cong === maPhanCong);
       if (!pc) return false;
+      if (
+        authUser.role !== 'Manager' &&
+        authUser.role !== 'HR' &&
+        authUser.role !== 'Owner' &&
+        pc.ma_nhan_vien !== authUser.ma_nhan_vien
+      ) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'error',
+            text: '[CHẶN PHÂN QUYỀN] Bạn chỉ có thể Check-in/Check-out cho ca trực của chính mình.',
+          },
+        });
+        return false;
+      }
 
       const nowStr = toSqlTimestamp();
       let actionLabel = '';
@@ -1335,7 +1501,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const trangThaiNghi = classifyLeaveThreeState(ngayNghi);
 
       next.tbl_don_nghi_phep.unshift({
-        ma_don_nghi: `NP-${Date.now().toString().slice(-4)}`,
+        ma_don_nghi: generateEntityId('NP', 30),
         ma_nhan_vien: payload.ma_nhan_vien,
         ngay_nghi: ngayNghi,
         ma_ca_nghi: payload.ma_ca_nghi,
@@ -1393,7 +1559,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         } else {
           const defaultArea = next.tbl_khu_vuc[0]?.ma_khu_vuc ?? 'KV-T1';
           next.tbl_phan_cong_ca.unshift({
-            ma_phan_cong: `PC-THAY-${Date.now().toString().slice(-4)}`,
+            ma_phan_cong: generateEntityId('PC-THAY', 30),
             ma_nhan_vien: don.ma_nv_thay_ca,
             ma_ca: don.ma_ca_nghi,
             ngay_lam_viec: don.ngay_nghi,
@@ -1480,7 +1646,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const tienDaTT = Math.min(tongTienHang, Math.max(0, Math.round(payload.tien_da_thanh_toan)));
       const tienNoLai = Math.max(0, tongTienHang - tienDaTT);
       const nowStr = toSqlTimestamp();
-      const maPN = `PN-${Date.now().toString().slice(-5)}`;
+      const maPN = generateEntityId('PN', 30);
 
       next.tbl_phieu_nhap_hang.unshift({
         ma_phieu_nhap: maPN,
@@ -1494,7 +1660,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       });
 
       next.tbl_chi_tiet_phieu_nhap.unshift({
-        ma_chi_tiet_nhap: `CTPN-${Date.now().toString().slice(-5)}`,
+        ma_chi_tiet_nhap: generateEntityId('CTPN', 35),
         ma_phieu_nhap: maPN,
         ma_nguyen_lieu: nl.ma_nguyen_lieu,
         so_luong_nhap: payload.so_luong_nhap,
@@ -1520,7 +1686,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         const lastBalance =
           next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 125_000_000;
         next.tbl_so_quy_dong_tien.push({
-          ma_giao_dich_quy: `SQ-NHAP-${Date.now().toString().slice(-4)}`,
+          ma_giao_dich_quy: generateEntityId('SQ-NHAP', 35),
           ngay_ghi_so: nowStr,
           loai_thu_chi: 'ChiNhapHang',
           so_tien: tienDaTT,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { CalendarClock, X } from 'lucide-react-native';
 import type { Ban, CustomerGroupType } from '@/types/database';
-import { getCustomerGroupLabel } from '@/domain/businessRules';
+import { getCustomerGroupLabel, normalizeSqlDateTimeInput } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
 
@@ -29,7 +29,7 @@ interface ReservationModalProps {
     ghi_chu_tiec: string;
     ten_cong_ty?: string;
     ma_so_thue?: string;
-  }) => void;
+  }) => boolean | void;
 }
 
 const BOOKING_GROUPS: CustomerGroupType[] = ['Thuong', 'VIP', 'Doan'];
@@ -44,12 +44,26 @@ export function ReservationModal({
   const [phone, setPhone] = useState('');
   const [group, setGroup] = useState<CustomerGroupType>('Thuong');
   const [soNguoi, setSoNguoi] = useState('4');
-  const [arrivalTime, setArrivalTime] = useState('19:00 hôm nay');
+  const [arrivalTime, setArrivalTime] = useState('19:00');
   const [deposit, setDeposit] = useState('0');
   const [note, setNote] = useState('');
   const [company, setCompany] = useState('');
   const [taxCode, setTaxCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    setHoTen('');
+    setPhone('');
+    setGroup('Thuong');
+    setSoNguoi(String(table?.so_ghe || 4));
+    setArrivalTime('19:00');
+    setDeposit('0');
+    setNote('');
+    setCompany('');
+    setTaxCode('');
+    setError(null);
+  }, [visible, table?.ma_ban, table?.so_ghe]);
 
   if (!table) return null;
 
@@ -58,25 +72,27 @@ export function ReservationModal({
       setError('Vui lòng nhập họ tên khách đặt bàn.');
       return;
     }
+    const parsedArrival = normalizeSqlDateTimeInput(arrivalTime || '19:00');
+    if (!parsedArrival.ok) {
+      setError(parsedArrival.message);
+      return;
+    }
     setError(null);
-    onConfirm({
+    const ok = onConfirm({
       ho_ten: hoTen.trim(),
       so_dien_thoai: phone.trim(),
       loai_khach: group,
       ma_ban: table.ma_ban,
-      thoi_gian_den: arrivalTime.trim() || '19:00',
+      thoi_gian_den: parsedArrival.value,
       so_nguoi: Math.max(1, Number(soNguoi) || table.so_ghe),
       tien_dat_coc: Math.max(0, Number(deposit.replace(/\D/g, '')) || 0),
       ghi_chu_tiec: note.trim(),
       ten_cong_ty: group === 'Doan' ? company.trim() : undefined,
       ma_so_thue: group === 'Doan' ? taxCode.trim() : undefined,
     });
-    setHoTen('');
-    setPhone('');
-    setDeposit('0');
-    setNote('');
-    setCompany('');
-    setTaxCode('');
+    if (ok === false) {
+      return;
+    }
     onClose();
   };
 

@@ -27,5 +27,13 @@
   - 6 bộ Unit/Integration Test Vitest (`__tests__/*.test.ts`, **41/41 tests xanh**, coverage **95.24%**) kiểm chứng toàn bộ ràng buộc FR-02, FR-11, FR-15, FR-17, FR-19, FR-21, chuyển/ghép/tách bàn, giải mã QR, tra cứu SĐT thành viên, tính tiền/VAT, sổ quỹ/nhập kho/tài khoản, config URL và toàn bộ biên lỗi HTTP/network của `apiClient`.
 
 ### Fixed
+- **Rà soát & vá lỗi logic toàn hệ thống (`2026-12-01`)**:
+  - Chuẩn hóa thời gian hẹn đặt bàn (`normalizeSqlDateTimeInput`) sang chuẩn `YYYY-MM-DD HH:MM:SS` cho MySQL `DATETIME` trong `ReservationModal.tsx` & `createReservation`, khắc phục lỗi rollback SQL khi truyền `'19:00 hôm nay'`, đồng thời reset form modal mỗi lần mở bàn khác.
+  - Gộp/tái sử dụng hồ sơ `tbl_khach_hang` theo SĐT chuẩn hóa khi đặt bàn (`createReservation`), tránh vi phạm ràng buộc `UNIQUE (so_dien_thoai)` trên MySQL.
+  - Sửa lỗi rớt bút toán `ThuTienCoc` / `ThuHoaDon` của `Waitstaff` / `Cashier` / `Manager` khi đồng bộ `/api/v1/sync`: bỏ điều kiện `tbl_so_quy_dong_tien.length > 0` ở Mobile và nâng cấp `mergeClientSnapshotForSync` (`Restaurant_Asia_Web/server/syncHelpers.ts`) để ghép nối bút toán thu mới vào sổ quỹ chuẩn server, tính lại số dư nối tiếp và bảo vệ `don_gia_nhap_bq` không bị ghi đè `0đ`.
+  - Bổ sung kiểm tra chuyển trạng thái KDS một chiều (`canTransitionKdsDishStatus`) chặn double-tap Hoàn thành trừ định mức BOM 2 lần, và chống phát lặp chuông `Ting` / Haptic khi nhận echo Socket.IO.
+  - Bổ sung chốt chặn RBAC `canOperateFloorRole` & `canOperateKdsRole` ở cả Store lẫn UI (`floor.tsx`, `TableActionsModal.tsx`, `order/[tableId].tsx`), lọc dữ liệu nhạy cảm trên Socket.IO (`auth.token` + `sanitizeSnapshotForClient`) và xóa sạch cache tài chính khi đăng xuất offline (`logoutStaff`).
+  - Thay ID cắt đuôi `Date.now().slice(-3/-4)` dễ trùng bằng `generateEntityId` bảo toàn giới hạn `VARCHAR` MySQL, kiểm tra `so_luong > 0` khi gọi món và reset giỏ hàng khi đổi `tableId` trên màn hình gọi món/QR.
+  - Bổ sung bộ test hồi quy `__tests__/logicAuditRegressions.test.ts` (9 test) và `Restaurant_Asia_Web/server/syncHelpers.test.ts` (3 test).
 - Nâng cấp toàn bộ dự án từ **Expo SDK 52 → Expo SDK 58** (`expo@~58.1.0`, `react@19.3.0`, `react-native@0.88.1`, `expo-router@~58.0.33`, `typescript@~6.0.3`) để khớp 100% với Expo Go SDK 58 trên thiết bị di động; cập nhật `tsconfig.json` (bỏ `baseUrl` deprecated trên TS 6), bỏ `backgroundColor` trên `<StatusBar>` (`app/_layout.tsx`) và thay `StyleSheet.absoluteFillObject` trong `app/(qr)/scan.tsx`.
 - Khai báo trực tiếp `expo-asset` trong `package.json` để Metro resolver luôn tải ổn định `expo-asset`.

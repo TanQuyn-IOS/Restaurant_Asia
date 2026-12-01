@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -81,6 +81,15 @@ export default function GuestQrTableScreen() {
   const [phoneInput, setPhoneInput] = useState('');
   const [memberResult, setMemberResult] = useState<GuestMemberProfile | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCart([]);
+    setCartVisible(false);
+    setSupportVisible(false);
+    setPhoneInput('');
+    setMemberResult(null);
+    setMemberError(null);
+  }, [tableId]);
 
   const table = snapshot.tbl_ban.find((b) => b.ma_ban === tableId);
   const effectiveTableId = table?.ma_ban_chinh || table?.ma_ban || tableId;
