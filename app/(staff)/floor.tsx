@@ -42,6 +42,7 @@ export default function FloorMapScreen() {
   const createReservation = useMobileStore((s) => s.createReservation);
   const transferOrMergeTable = useMobileStore((s) => s.transferOrMergeTable);
   const detachMergedTable = useMobileStore((s) => s.detachMergedTable);
+  const cancelEmptyTableSession = useMobileStore((s) => s.cancelEmptyTableSession);
   const deleteReleaseTableSession = useMobileStore((s) => s.deleteReleaseTableSession);
   const setQrLockedTableId = useMobileStore((s) => s.setQrLockedTableId);
 
@@ -168,7 +169,9 @@ export default function FloorMapScreen() {
       <View style={styles.header}>
         <Text style={typography.h1}>Sơ đồ bàn thời gian thực</Text>
         <Text style={[typography.caption, { color: colors.inkMuted }]}>
-          Chạm vào bàn để mở bàn, gọi món, chuyển/ghép bàn hoặc bấm DELETE giải phóng bàn.
+          {canOperateFloor
+            ? 'Chạm vào bàn để mở bàn, gọi món, chuyển/ghép bàn hoặc bấm DELETE giải phóng bàn.'
+            : 'Chế độ Chỉ đọc: chạm vào bàn để theo dõi món đang phục vụ và hóa đơn.'}
         </Text>
       </View>
 
@@ -382,6 +385,7 @@ export default function FloorMapScreen() {
         }}
         onTransferOrMerge={(src, dst, mode) => transferOrMergeTable(src, dst, mode)}
         onDetachChild={(childId) => detachMergedTable(childId)}
+        onCloseEmptyTable={(id) => cancelEmptyTableSession(id)}
         onDeleteRelease={(id) => deleteReleaseTableSession(id)}
       />
 

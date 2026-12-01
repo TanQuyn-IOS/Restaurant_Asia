@@ -5,12 +5,15 @@ import {
   type TingNotification,
 } from '@/types/database';
 import {
+  canLockBillForOrder,
   canOperateFloorRole,
   canOperateKdsRole,
   canTransitionKdsDishStatus,
   cloneSnapshot,
   generateEntityId,
   getKdsSortedQueue,
+  getLocalIsoDate,
+  getLocalTimeString,
   isValidIsoDateString,
   normalizeSqlDateTimeInput,
   sanitizeSnapshotForClient,
@@ -656,5 +659,185 @@ describe('Logic Audit Regressions — Store & Socket Flows', () => {
     expect(origShift?.trang_thai_ca).toBe('VangCoPhep');
     // Cannot check-in on a VangCoPhep shift
     expect(useMobileStore.getState().toggleShiftCheckInOut('PC-ORIG')).toBe(false);
+  });
+
+  it('validates canLockBillForOrder across DangCheBien, empty completed items, and ready orders', () => {
+    const snap = createTestSnapshot();
+    expect(canLockBillForOrder(snap, 'ORD-102').allowed).toBe(false);
+
+    snap.tbl_chi_tiet_don_goi[0].trang_thai_mon = 'ChoCheBien';
+    expect(canLockBillForOrder(snap, 'ORD-102').allowed).toBe(false);
+
+    snap.tbl_chi_tiet_don_goi[0].trang_thai_mon = 'HoanThanh';
+    expect(canLockBillForOrder(snap, 'ORD-102').allowed).toBe(true);
+  });
+
+  it('formats local ISO date and local clock string cleanly', () => {
+    const dt = new Date(2026, 11, 2, 0, 15, 9);
+    expect(getLocalIsoDate(dt)).toBe('2026-12-02');
+    expect(getLocalTimeString(dt)).toBe('00:15:09');
+  });
+
+  it('closes empty DangPhucVu tables with 0 items and blocks closing once items exist', () => {
+    expect(useMobileStore.getState().cancelEmptyTableSession('B-102')).toBe(false);
+
+    expect(
+      useMobileStore.getState().openTableSession({ ma_ban: 'B-101', loai_khach: 'VangLai' }),
+    ).toBe(true);
+    expect(
+      useMobileStore.getState().snapshot.tbl_ban.find((b) => b.ma_ban === 'B-101')?.trang_thai_ban,
+    ).toBe('DangPhucVu');
+
+    expect(useMobileStore.getState().cancelEmptyTableSession('B-101')).toBe(true);
+    expect(
+      useMobileStore.getState().snapshot.tbl_ban.find((b) => b.ma_ban === 'B-101')?.trang_thai_ban,
+    ).toBe('Trong');
+  });
+
+  it('triggers authoritative server resync when /api/v1/sync rejects with HTTP 4xx', async () => {
+    const authoritativeSnap = createTestSnapshot();
+    mockSyncSnapshot.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      code: 'CONFLICT',
+      message: 'Xung đột trạng thái bàn trên server',
+      isNetworkError: false,
+      isTimeout: false,
+    });
+    mockFetchState.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { data: authoritativeSnap, meta: { role: 'Waitstaff', authenticated: true, financialHiddenByRbac: true } },
+    });
+
+    useMobileStore.getState().openTableSession({ ma_ban: 'B-101', loai_khach: 'VangLai' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(mockFetchState).toHaveBeenCalledTimes(1);
+    expect(
+      useMobileStore.getState().snapshot.tbl_ban.find((b) => b.ma_ban === 'B-101')?.trang_thai_ban,
+    ).toBe('Trong');
+    expect(useMobileStore.getState().lastBannerAlert?.type).toBe('error');
+  });
+
+  it('prevents assigning cover staff who already has an approved leave on the same shift', () => {
+    useMobileStore.setState((s) => {
+      const next = cloneSnapshot(s.snapshot);
+      next.tbl_don_nghi_phep.push(
+        {
+          ma_don_nghi: 'NP-COVER-OFF',
+          ma_nhan_vien: 'NV-PV02',
+          ngay_nghi: '2026-12-06',
+          ma_ca_nghi: 'CA-SANG',
+          ly_do: 'Đã duyệt nghỉ trước',
+          ma_nv_thay_ca: null,
+          trang_thai_duyet: 'DaDuyet',
+          trang_thai_nghi: 'SapNghi',
+        },
+        {
+          ma_don_nghi: 'NP-REQ',
+          ma_nhan_vien: 'NV-PV01',
+          ngay_nghi: '2026-12-06',
+          ma_ca_nghi: 'CA-SANG',
+          ly_do: 'Xin nghỉ đột xuất',
+          ma_nv_thay_ca: 'NV-PV02',
+          trang_thai_duyet: 'ChoDuyet',
+          trang_thai_nghi: 'SapNghi',
+        },
+      );
+      next.tbl_phan_cong_ca.push({
+        ma_phan_cong: 'PC-06',
+        ma_nhan_vien: 'NV-PV01',
+        ma_ca: 'CA-SANG',
+        ngay_lam_viec: '2026-12-06',
+        ma_khu_vuc_truc: 'KV-T1',
+        gio_check_in: null,
+        gio_check_out: null,
+        trang_thai_ca: 'ChuaTruc',
+      });
+      return {
+        snapshot: next,
+        authUser: {
+          ma_tai_khoan: 'TK-06',
+          ten_dang_nhap: 'hr.trang',
+          ma_nhan_vien: 'NV-HR01',
+          ho_ten: 'HR Trang',
+          role: 'HR',
+          ma_vai_tro: 'ROLE-HR',
+        },
+      };
+    });
+
+    expect(useMobileStore.getState().approveOrRejectLeave('NP-REQ', 'DaDuyet')).toBe(true);
+    const snap = useMobileStore.getState().snapshot;
+    const coverShift = snap.tbl_phan_cong_ca.find((p) => p.ma_nhan_vien === 'NV-PV02');
+    expect(coverShift).toBeUndefined();
+    expect(snap.tbl_phan_cong_ca.find((p) => p.ma_phan_cong === 'PC-06')?.trang_thai_ca).toBe(
+      'VangCoPhep',
+    );
+    expect(useMobileStore.getState().lastBannerAlert?.type).toBe('warning');
+  });
+
+  it('truncates warehouse import cashbook description to 255 chars and guards non-finite payment', () => {
+    useMobileStore.setState((s) => {
+      const next = cloneSnapshot(s.snapshot);
+      next.tbl_nha_cung_cap.push({
+        ma_nha_cung_cap: 'NCC-LONG',
+        ten_nha_cung_cap: 'Nhà cung cấp thực phẩm tươi sống siêu dài '.repeat(6),
+        nguoi_lien_he: 'Anh Long',
+        so_dien_thoai: '0909123123',
+        dia_chi: null,
+        so_tai_khoan: null,
+        cong_no_hien_tai: 0,
+      });
+      next.tbl_hoa_don.push({
+        ma_hoa_don: 'HD-FINITE',
+        ma_order: 'ORD-102',
+        ma_khach_hang: null,
+        ma_thu_ngan: 'NV-TN01',
+        ngay_lap_hoa_don: '2026-12-01 12:00:00',
+        tong_tien_mon: 370000,
+        tien_giam_gia: 0,
+        tien_coc_tru: 0,
+        tien_thue_vat: 29600,
+        tong_tien_phai_tra: 399600,
+        xuat_vat: false,
+        ma_so_thue_vat: null,
+        ten_cong_ty_vat: null,
+        trang_thai_tt: 'ChoThanhToan',
+      });
+      return {
+        snapshot: next,
+        authUser: {
+          ma_tai_khoan: 'TK-01',
+          ten_dang_nhap: 'owner.quyn',
+          ma_nhan_vien: 'NV-OWNER',
+          ho_ten: 'Chủ quán',
+          role: 'Owner',
+          ma_vai_tro: 'ROLE-OWNER',
+        },
+      };
+    });
+
+    const impRes = useMobileStore.getState().createWarehouseImportOrder({
+      ma_nha_cung_cap: 'NCC-LONG',
+      ma_nguyen_lieu: 'NL-01',
+      so_luong_nhap: 5,
+      don_gia_nhap: 100000,
+      han_su_dung_lo: '2099-12-31',
+      tien_da_thanh_toan: 500000,
+      hinh_thuc_quy: 'TienMat',
+    });
+    expect(impRes.ok).toBe(true);
+    const lastEntry = useMobileStore.getState().snapshot.tbl_so_quy_dong_tien.slice(-1)[0];
+    expect((lastEntry.dien_giai ?? '').length).toBeLessThanOrEqual(255);
+
+    const payRes = useMobileStore.getState().processReadOnlyInvoicePayment({
+      ma_hoa_don: 'HD-FINITE',
+      phuong_thuc: 'TienMat',
+      so_tien_nhan: Number.NaN,
+      xuat_vat: false,
+    });
+    expect(payRes.ok).toBe(false);
   });
 });

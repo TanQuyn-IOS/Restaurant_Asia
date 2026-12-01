@@ -189,7 +189,11 @@ export default function StaffProfileScreen() {
 
         <Text style={typography.caption}>
           Engine: {backendEngineLabel}
-          {lastSyncedAt ? ` · Đồng bộ gần nhất: ${lastSyncedAt.slice(11, 19)} UTC` : ''}
+          {lastSyncedAt
+            ? ` · Đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleTimeString('vi-VN', {
+                hour12: false,
+              })}`
+            : ''}
         </Text>
 
         <TextInput

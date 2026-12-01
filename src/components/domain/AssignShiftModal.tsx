@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,10 +7,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { CalendarPlus, X } from 'lucide-react-native';
+import { CalendarPlus } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
+import { getLocalIsoDate } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
 
 interface AssignShiftModalProps {
@@ -35,7 +36,7 @@ export function AssignShiftModal({
   const [staffId, setStaffId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [areaId, setAreaId] = useState('');
-  const [workDate, setWorkDate] = useState(new Date().toISOString().slice(0, 10));
+  const [workDate, setWorkDate] = useState(() => getLocalIsoDate());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const wasVisibleRef = useRef(false);
 
@@ -46,9 +47,22 @@ export function AssignShiftModal({
     setStaffId(snapshot.tbl_nhan_vien[0]?.ma_nhan_vien ?? '');
     setShiftId(snapshot.tbl_ca_lam_viec[0]?.ma_ca ?? '');
     setAreaId(snapshot.tbl_khu_vuc[0]?.ma_khu_vuc ?? '');
-    setWorkDate(new Date().toISOString().slice(0, 10));
+    setWorkDate(getLocalIsoDate());
     setErrorMsg(null);
   }, [visible, snapshot.tbl_nhan_vien, snapshot.tbl_ca_lam_viec, snapshot.tbl_khu_vuc]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (!staffId && snapshot.tbl_nhan_vien[0]?.ma_nhan_vien) {
+      setStaffId(snapshot.tbl_nhan_vien[0].ma_nhan_vien);
+    }
+    if (!shiftId && snapshot.tbl_ca_lam_viec[0]?.ma_ca) {
+      setShiftId(snapshot.tbl_ca_lam_viec[0].ma_ca);
+    }
+    if (!areaId && snapshot.tbl_khu_vuc[0]?.ma_khu_vuc) {
+      setAreaId(snapshot.tbl_khu_vuc[0].ma_khu_vuc);
+    }
+  }, [visible, staffId, shiftId, areaId, snapshot.tbl_nhan_vien, snapshot.tbl_ca_lam_viec, snapshot.tbl_khu_vuc]);
 
   const handleSubmit = () => {
     setErrorMsg(null);
@@ -116,86 +130,53 @@ export function AssignShiftModal({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Phân công ca trực mới</Text>
-              <Text style={typography.caption}>
-                Tự động kiểm tra xung đột với đơn nghỉ phép đã duyệt
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      title="Phân công ca trực mới"
+      subtitle="Tự động kiểm tra xung đột với đơn nghỉ phép đã duyệt"
+      closeAccessibilityLabel="Đóng hộp thoại phân ca"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label="Lưu lịch phân ca"
+          variant="primary"
+          icon={<CalendarPlus size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
+      <ScrollView
+        nestedScrollEnabled
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
+        <FilterSelectPanel summaryPrefix="Chọn nhân viên *" groups={staffGroup} />
+        <FilterSelectPanel summaryPrefix="Chọn ca trực *" groups={shiftGroup} />
+        <FilterSelectPanel summaryPrefix="Khu vực phụ trách *" groups={areaGroup} />
 
-          <ScrollView
-            nestedScrollEnabled
-            contentContainerStyle={styles.body}
-            keyboardShouldPersistTaps="handled"
-          >
-            <FilterSelectPanel summaryPrefix="Chọn nhân viên *" groups={staffGroup} />
-            <FilterSelectPanel summaryPrefix="Chọn ca trực *" groups={shiftGroup} />
-            <FilterSelectPanel summaryPrefix="Khu vực phụ trách *" groups={areaGroup} />
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Ngày làm việc (YYYY-MM-DD)</Text>
-              <TextInput
-                value={workDate}
-                onChangeText={setWorkDate}
-                placeholder="2026-12-02"
-                placeholderTextColor={colors.inkFaint}
-                style={styles.input}
-              />
-            </View>
-
-            {errorMsg ? (
-              <View style={styles.errorBox}>
-                <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
-              </View>
-            ) : null}
-          </ScrollView>
-
-          <AppButton
-            label="Lưu lịch phân ca"
-            variant="primary"
-            icon={<CalendarPlus size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
+        <View style={styles.section}>
+          <Text style={typography.smallBold}>Ngày làm việc (YYYY-MM-DD)</Text>
+          <TextInput
+            value={workDate}
+            onChangeText={setWorkDate}
+            placeholder="2026-12-02"
+            placeholderTextColor={colors.inkFaint}
+            style={styles.input}
           />
         </View>
-      </View>
-    </Modal>
+
+        {errorMsg ? (
+          <View style={styles.errorBox}>
+            <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '88%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[4],
     paddingBottom: spacing[2],

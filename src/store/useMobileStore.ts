@@ -15,6 +15,7 @@ import {
 import {
   calculateCompletedOrderBill,
   canCancelOrderItem,
+  canLockBillForOrder,
   canOperateFloorRole,
   canOperateKdsRole,
   canReleaseTableWithDeleteButton,
@@ -22,6 +23,7 @@ import {
   classifyLeaveThreeState,
   cloneSnapshot,
   generateEntityId,
+  getLocalTimeString,
   isValidIsoDateString,
   normalizeSqlDateTimeInput,
   sanitizeSnapshotForClient,
@@ -117,6 +119,7 @@ interface MobileStoreState {
   }) => boolean;
   transferOrMergeTable: (maBanNguon: string, maBanDich: string, mode: 'transfer' | 'merge') => boolean;
   detachMergedTable: (childTableId: string) => DetachTableOutcome;
+  cancelEmptyTableSession: (maBan: string) => boolean;
   deleteReleaseTableSession: (maBan: string) => boolean;
 
   // Waitstaff Order Flow (MOD-M04)
@@ -249,12 +252,22 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
             code: res.code,
             status: res.status,
           });
-          set({
-            lastBannerAlert: {
-              type: 'warning',
-              text: `Chưa đồng bộ được lên server (${res.message}). Kéo xuống để thử đồng bộ lại.`,
-            },
-          });
+          if (!res.isNetworkError && !res.isTimeout) {
+            set({
+              lastBannerAlert: {
+                type: 'error',
+                text: `Máy chủ từ chối cập nhật (${res.message}). Đang đồng bộ lại trạng thái chuẩn.`,
+              },
+            });
+            get().refreshStateFromServer(true).catch(() => {});
+          } else {
+            set({
+              lastBannerAlert: {
+                type: 'warning',
+                text: `Chưa đồng bộ được lên server (${res.message}). Kéo xuống để thử đồng bộ lại.`,
+              },
+            });
+          }
         }
       })
       .catch((err) => {
@@ -914,6 +927,64 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       return true;
     },
 
+    cancelEmptyTableSession: (maBan) => {
+      if (!requireFloorPermission()) return false;
+      const next = cloneSnapshot(get().snapshot);
+      const ban = next.tbl_ban.find((b) => b.ma_ban === maBan);
+      if (!ban) return false;
+      if (ban.ma_ban_chinh) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'warning',
+            text: `${ban.ten_ban} đang là bàn phụ ghép nhóm — hãy tách bàn trước khi đóng.`,
+          },
+        });
+        return false;
+      }
+      if (ban.trang_thai_ban !== 'DangPhucVu') {
+        return false;
+      }
+      const activeOrder = next.tbl_don_goi_mon.find(
+        (o) => o.ma_ban === ban.ma_ban && o.trang_thai_order === 'DangPhucVu',
+      );
+      if (activeOrder) {
+        const hasActiveItems = next.tbl_chi_tiet_don_goi.some(
+          (i) => i.ma_order === activeOrder.ma_order && i.trang_thai_mon !== 'DaHuy',
+        );
+        const hasInvoice = next.tbl_hoa_don.some(
+          (h) => h.ma_order === activeOrder.ma_order && h.trang_thai_tt !== 'DaHuy',
+        );
+        if (hasActiveItems || hasInvoice) {
+          tingFeedback.playErrorHaptic().catch(() => {});
+          set({
+            lastBannerAlert: {
+              type: 'error',
+              text: 'Bàn đã có món gọi hoặc hóa đơn, không thể đóng phiên trống (phải thanh toán trước khi DELETE).',
+            },
+          });
+          return false;
+        }
+        activeOrder.trang_thai_order = 'DaGiaiPhong';
+      }
+      next.tbl_ban.forEach((b) => {
+        if (b.ma_ban === ban.ma_ban || b.ma_ban_chinh === ban.ma_ban) {
+          b.trang_thai_ban = 'Trong';
+          b.ma_ban_chinh = null;
+        }
+      });
+      persistAndSync(next, 'CANCEL_EMPTY_TABLE');
+      tingFeedback.playActionImpact().catch(() => {});
+      set({
+        snapshot: next,
+        lastBannerAlert: {
+          type: 'success',
+          text: `Đã đóng phiên bàn trống ${ban.ten_ban} về trạng thái Bàn trống.`,
+        },
+      });
+      return true;
+    },
+
     submitOrderItems: (payload) => {
       if (payload.items.length === 0) return false;
       if (payload.nguon_goi === 'Waitstaff' && !requireFloorPermission()) {
@@ -1084,31 +1155,18 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return false;
       }
 
-      const cookingItemsCount = next.tbl_chi_tiet_don_goi.filter(
-        (i) => i.ma_order === order.ma_order && i.trang_thai_mon === 'DangCheBien',
-      ).length;
-      if (cookingItemsCount > 0) {
+      const lockCheck = canLockBillForOrder(next, order.ma_order);
+      if (!lockCheck.allowed) {
         tingFeedback.playErrorHaptic().catch(() => {});
         set({
           lastBannerAlert: {
             type: 'warning',
-            text: `Còn ${cookingItemsCount} món Bếp đang chế biến — vui lòng chờ Bếp bấm Hoàn thành rồi mới Chốt Bill!`,
+            text: lockCheck.reason || 'Chưa đủ điều kiện để chốt Bill!',
           },
         });
         return false;
       }
-
       const billCalc = calculateCompletedOrderBill(next, order.ma_order);
-      if (billCalc.completedItemsCount === 0) {
-        tingFeedback.playErrorHaptic().catch(() => {});
-        set({
-          lastBannerAlert: {
-            type: 'error',
-            text: 'Chưa có món ăn nào Bếp bấm Hoàn thành, chưa thể chốt Bill tính tiền!',
-          },
-        });
-        return false;
-      }
 
       next.tbl_chi_tiet_don_goi.forEach((i) => {
         if (i.ma_order === order.ma_order && i.trang_thai_mon === 'ChoCheBien') {
@@ -1215,7 +1273,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         ma_ban: ban?.ma_ban || 'B-101',
         ten_ban: ban?.ten_ban || 'Bàn ăn',
         ten_mon_an: `${mon?.ten_mon_an || 'Món ăn'} (x${item.so_luong})`,
-        thoi_gian: nowStr.slice(11),
+        thoi_gian: getLocalTimeString(),
         da_doc: false,
       };
 
@@ -1318,7 +1376,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const receivedAmount =
         payload.phuong_thuc === 'TienMat' ? Number(payload.so_tien_nhan || 0) : dueAmount;
 
-      if (receivedAmount < dueAmount) {
+      if (!Number.isFinite(receivedAmount) || receivedAmount < dueAmount) {
         const msg = 'Số tiền khách đưa nhỏ hơn tổng tiền phải trả trên hóa đơn!';
         tingFeedback.playErrorHaptic().catch(() => {});
         set({ lastBannerAlert: { type: 'error', text: msg } });
@@ -1619,14 +1677,27 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
             pc.ma_ca === don.ma_ca_nghi,
         );
 
+        let coverBlockedByLeave = false;
         if (don.ma_nv_thay_ca) {
+          const coverOnApprovedLeave = next.tbl_don_nghi_phep.some(
+            (np) =>
+              np.ma_nhan_vien === don.ma_nv_thay_ca &&
+              np.ngay_nghi === don.ngay_nghi &&
+              np.ma_ca_nghi === don.ma_ca_nghi &&
+              np.trang_thai_duyet === 'DaDuyet',
+          );
           const coverAlreadyAssigned = next.tbl_phan_cong_ca.some(
             (pc) =>
               pc.ma_nhan_vien === don.ma_nv_thay_ca &&
               pc.ngay_lam_viec === don.ngay_nghi &&
               pc.ma_ca === don.ma_ca_nghi,
           );
-          if (coverAlreadyAssigned) {
+          if (coverOnApprovedLeave) {
+            coverBlockedByLeave = true;
+            if (existingShift && existingShift.trang_thai_ca === 'ChuaTruc') {
+              existingShift.trang_thai_ca = 'VangCoPhep';
+            }
+          } else if (coverAlreadyAssigned) {
             if (existingShift && existingShift.trang_thai_ca === 'ChuaTruc') {
               existingShift.trang_thai_ca = 'VangCoPhep';
             }
@@ -1648,6 +1719,21 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         } else if (existingShift && existingShift.trang_thai_ca === 'ChuaTruc') {
           existingShift.trang_thai_ca = 'VangCoPhep';
         }
+
+        persistAndSync(next, 'DECIDE_LEAVE');
+        tingFeedback.playActionImpact().catch(() => {});
+        set({
+          snapshot: next,
+          lastBannerAlert: {
+            type: coverBlockedByLeave ? 'warning' : 'success',
+            text: coverBlockedByLeave
+              ? `Đã phê duyệt đơn ${don.ma_don_nghi}, nhưng người thay ca (${don.ma_nv_thay_ca}) đã có đơn nghỉ duyệt trùng ca nên chưa gán vào lịch.`
+              : `Đã PHÊ DUYỆT đơn ${don.ma_don_nghi}${
+                  don.ma_nv_thay_ca ? ' và tự động gán người trực thay ca vào lịch!' : '.'
+                }`,
+          },
+        });
+        return true;
       }
 
       persistAndSync(next, 'DECIDE_LEAVE');
@@ -1655,13 +1741,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       set({
         snapshot: next,
         lastBannerAlert: {
-          type: decision === 'DaDuyet' ? 'success' : 'warning',
-          text:
-            decision === 'DaDuyet'
-              ? `Đã PHÊ DUYỆT đơn ${don.ma_don_nghi}${
-                  don.ma_nv_thay_ca ? ' và tự động gán người trực thay ca vào lịch!' : '.'
-                }`
-              : `Đã TỪ CHỐI đơn nghỉ phép ${don.ma_don_nghi}.`,
+          type: 'warning',
+          text: `Đã TỪ CHỐI đơn nghỉ phép ${don.ma_don_nghi}.`,
         },
       });
       return true;
@@ -1772,7 +1853,10 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           hinh_thuc_quy: payload.hinh_thuc_quy,
           ma_chung_tu_goc: maPN,
           so_du_quy_sau_gd: Number(lastBalance) - tienDaTT,
-          dien_giai: `Chi nhập kho ${payload.so_luong_nhap} ${nl.don_vi_tinh} ${nl.ten_nguyen_lieu} (${ncc.ten_nha_cung_cap})`,
+          dien_giai: `Chi nhập kho ${payload.so_luong_nhap} ${nl.don_vi_tinh} ${nl.ten_nguyen_lieu} (${ncc.ten_nha_cung_cap})`.slice(
+            0,
+            255,
+          ),
         });
       }
 

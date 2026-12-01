@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -32,6 +31,7 @@ import {
 } from '@/domain/businessRules';
 import { lookupGuestMemberByPhone, type GuestMemberProfile } from '@/domain/memberLookup';
 import { parseTableOriginNote } from '@/domain/tableOriginTag';
+import { confirmActionDialog } from '@/services/confirmDialog';
 import { useMobileStore } from '@/store/useMobileStore';
 import { colors, fonts, radius, shadows, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
@@ -244,16 +244,16 @@ export default function GuestQrTableScreen() {
   };
 
   const handleExitQrTable = () => {
-    Alert.alert('Đổi bàn quét QR?', 'Bạn sẽ quay lại màn hình quét mã QR bàn mới.', [
-      { text: 'Ở lại bàn này', style: 'cancel' },
-      {
-        text: 'Quét bàn khác',
-        onPress: () => {
-          setQrLockedTableId(null);
-          router.replace('/(qr)/scan');
-        },
+    confirmActionDialog({
+      title: 'Đổi bàn quét QR?',
+      message: 'Bạn sẽ quay lại màn hình quét mã QR bàn mới.',
+      confirmText: 'Quét bàn khác',
+      cancelText: 'Ở lại bàn này',
+      onConfirm: () => {
+        setQrLockedTableId(null);
+        router.replace('/(qr)/scan');
       },
-    ]);
+    });
   };
 
   const onRefresh = async () => {

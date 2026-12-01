@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,11 +7,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { CalendarClock, X } from 'lucide-react-native';
+import { CalendarClock } from 'lucide-react-native';
 import type { Ban, CustomerGroupType } from '@/types/database';
 import { getCustomerGroupLabel, normalizeSqlDateTimeInput } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface ReservationModalProps {
   visible: boolean;
@@ -97,145 +97,117 @@ export function ReservationModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
-              <Text style={typography.h2}>Đặt trước {table.ten_ban}</Text>
-              <Text style={typography.caption}>
-                Chuyển bàn sang màu Vàng (Đã đặt) và ghi nhận tiền đặt cọc
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      title={`Đặt trước ${table.ten_ban}`}
+      subtitle="Chuyển bàn sang màu Vàng (Đã đặt) và ghi nhận tiền đặt cọc"
+      closeAccessibilityLabel="Đóng hộp thoại đặt bàn"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label="Lưu phiếu đặt bàn"
+          variant="gold"
+          icon={<CalendarClock size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
+      <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+        <View style={styles.chipRow}>
+          {BOOKING_GROUPS.map((g) => {
+            const active = group === g;
+            return (
+              <Pressable
+                key={g}
+                onPress={() => setGroup(g)}
+                style={[styles.chip, active && styles.chipActive]}
+              >
+                <Text style={[typography.captionBold, active && { color: colors.white }]}>
+                  {getCustomerGroupLabel(g)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
-          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-            <View style={styles.chipRow}>
-              {BOOKING_GROUPS.map((g) => {
-                const active = group === g;
-                return (
-                  <Pressable
-                    key={g}
-                    onPress={() => setGroup(g)}
-                    style={[styles.chip, active && styles.chipActive]}
-                  >
-                    <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                      {getCustomerGroupLabel(g)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <TextInput
-              value={hoTen}
-              onChangeText={setHoTen}
-              placeholder="Họ tên khách / Người đại diện *"
-              placeholderTextColor={colors.inkFaint}
-              style={styles.input}
-            />
-            <TextInput
-              value={phone}
-              onChangeText={setPhone}
-              placeholder="Số điện thoại liên hệ"
-              placeholderTextColor={colors.inkFaint}
-              keyboardType="phone-pad"
-              style={styles.input}
-            />
-            <View style={styles.row}>
-              <TextInput
-                value={soNguoi}
-                onChangeText={setSoNguoi}
-                placeholder="Số khách"
-                placeholderTextColor={colors.inkFaint}
-                keyboardType="number-pad"
-                style={[styles.input, styles.half]}
-              />
-              <TextInput
-                value={arrivalTime}
-                onChangeText={setArrivalTime}
-                placeholder="Giờ đến (vd: 19:00)"
-                placeholderTextColor={colors.inkFaint}
-                style={[styles.input, styles.half]}
-              />
-            </View>
-            <TextInput
-              value={deposit}
-              onChangeText={setDeposit}
-              placeholder="Tiền đặt cọc (VNĐ, vd: 500000)"
-              placeholderTextColor={colors.inkFaint}
-              keyboardType="number-pad"
-              style={styles.input}
-            />
-
-            {group === 'Doan' ? (
-              <>
-                <TextInput
-                  value={company}
-                  onChangeText={setCompany}
-                  placeholder="Tên công ty / đơn vị (xuất VAT)"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-                <TextInput
-                  value={taxCode}
-                  onChangeText={setTaxCode}
-                  placeholder="Mã số thuế (MST)"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-              </>
-            ) : null}
-
-            <TextInput
-              value={note}
-              onChangeText={setNote}
-              placeholder="Ghi chú tiệc (vd: sinh nhật, đặt sẵn Combo Ngũ Quốc...)"
-              placeholderTextColor={colors.inkFaint}
-              style={styles.input}
-            />
-
-            {error ? (
-              <Text style={[typography.caption, { color: colors.stServingInk }]}>{error}</Text>
-            ) : null}
-          </ScrollView>
-
-          <AppButton
-            label="Lưu phiếu đặt bàn"
-            variant="gold"
-            icon={<CalendarClock size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
+        <TextInput
+          value={hoTen}
+          onChangeText={setHoTen}
+          placeholder="Họ tên khách / Người đại diện *"
+          placeholderTextColor={colors.inkFaint}
+          style={styles.input}
+        />
+        <TextInput
+          value={phone}
+          onChangeText={setPhone}
+          placeholder="Số điện thoại liên hệ"
+          placeholderTextColor={colors.inkFaint}
+          keyboardType="phone-pad"
+          style={styles.input}
+        />
+        <View style={styles.row}>
+          <TextInput
+            value={soNguoi}
+            onChangeText={setSoNguoi}
+            placeholder="Số khách"
+            placeholderTextColor={colors.inkFaint}
+            keyboardType="number-pad"
+            style={[styles.input, styles.half]}
+          />
+          <TextInput
+            value={arrivalTime}
+            onChangeText={setArrivalTime}
+            placeholder="Giờ đến (vd: 19:00)"
+            placeholderTextColor={colors.inkFaint}
+            style={[styles.input, styles.half]}
           />
         </View>
-      </View>
-    </Modal>
+        <TextInput
+          value={deposit}
+          onChangeText={setDeposit}
+          placeholder="Tiền đặt cọc (VNĐ, vd: 500000)"
+          placeholderTextColor={colors.inkFaint}
+          keyboardType="number-pad"
+          style={styles.input}
+        />
+
+        {group === 'Doan' ? (
+          <>
+            <TextInput
+              value={company}
+              onChangeText={setCompany}
+              placeholder="Tên công ty / đơn vị (xuất VAT)"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+            <TextInput
+              value={taxCode}
+              onChangeText={setTaxCode}
+              placeholder="Mã số thuế (MST)"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+          </>
+        ) : null}
+
+        <TextInput
+          value={note}
+          onChangeText={setNote}
+          placeholder="Ghi chú tiệc (vd: sinh nhật, đặt sẵn Combo Ngũ Quốc...)"
+          placeholderTextColor={colors.inkFaint}
+          style={styles.input}
+        />
+
+        {error ? (
+          <Text style={[typography.caption, { color: colors.stServingInk }]}>{error}</Text>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '88%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   form: {
     gap: spacing[3],
   },

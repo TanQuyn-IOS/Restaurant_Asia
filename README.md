@@ -61,7 +61,7 @@ Sao chép `.env.example` thành `.env` (hoặc chỉnh trực tiếp trong màn 
 # Kiểm tra TypeScript strict (0 lỗi)
 npm run typecheck
 
-# Chạy toàn bộ 41 Unit & Integration Tests (Vitest)
+# Chạy toàn bộ 60 Unit & Integration Tests (Vitest)
 npm test
 
 # Kiểm tra độ phủ kiểm thử (yêu cầu >= 80%; hiện đạt > 94% tầng domain & > 99% services)

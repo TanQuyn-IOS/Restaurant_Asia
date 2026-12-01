@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,7 +7,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { UserPlus, X } from 'lucide-react-native';
+import { UserPlus } from 'lucide-react-native';
 import type { DatabaseSnapshot, RoleCode } from '@/types/database';
 import {
   ROLE_DEFAULT_SHIFT_SALARY,
@@ -18,6 +17,7 @@ import {
 import { getRoleLabel } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface CreateStaffAccountModalProps {
   visible: boolean;
@@ -78,6 +78,15 @@ export function CreateStaffAccountModal({
     setFieldErrors({});
   }, [visible, staffRoles]);
 
+  useEffect(() => {
+    if (!visible || roleId) return;
+    const defaultRole =
+      staffRoles.find((r) => r.ten_vai_tro === 'Waitstaff') ?? staffRoles[0];
+    if (defaultRole) {
+      setRoleId(defaultRole.ma_vai_tro);
+    }
+  }, [visible, roleId, staffRoles]);
+
   const handlePickRole = (maVaiTro: string, roleCode: RoleCode) => {
     setRoleId(maVaiTro);
     if (roleCode !== 'GuestQR') {
@@ -111,209 +120,177 @@ export function CreateStaffAccountModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Cấp mới tài khoản nhân viên</Text>
-              <Text style={typography.caption}>
-                Gọi POST /api/v1/staff tạo hồ sơ nhân sự và tài khoản đăng nhập ngay lập tức
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
+    <BottomSheetModal
+      visible={visible}
+      title="Cấp mới tài khoản nhân viên"
+      subtitle="Gọi POST /api/v1/staff tạo hồ sơ nhân sự và tài khoản đăng nhập ngay lập tức"
+      maxHeight="92%"
+      closeAccessibilityLabel="Đóng hộp thoại tạo tài khoản"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label={submitting ? 'Đang tạo tài khoản...' : 'Tạo hồ sơ & Cấp tài khoản'}
+          variant="primary"
+          loading={submitting}
+          icon={<UserPlus size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <View style={styles.section}>
+          <Text style={typography.smallBold}>Vai trò RBAC *</Text>
+          <View style={styles.chipWrap}>
+            {staffRoles.map((role) => {
+              const active = roleId === role.ma_vai_tro;
+              return (
+                <Pressable
+                  key={role.ma_vai_tro}
+                  onPress={() => handlePickRole(role.ma_vai_tro, role.ten_vai_tro)}
+                  style={[styles.chip, active && styles.chipActive]}
+                >
+                  <Text style={[typography.captionBold, active && { color: colors.white }]}>
+                    {getRoleLabel(role.ten_vai_tro)}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Vai trò RBAC *</Text>
-              <View style={styles.chipWrap}>
-                {staffRoles.map((role) => {
-                  const active = roleId === role.ma_vai_tro;
-                  return (
-                    <Pressable
-                      key={role.ma_vai_tro}
-                      onPress={() => handlePickRole(role.ma_vai_tro, role.ten_vai_tro)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                        {getRoleLabel(role.ten_vai_tro)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {fieldErrors.ma_vai_tro ? (
-                <Text style={styles.fieldErr}>{fieldErrors.ma_vai_tro}</Text>
-              ) : null}
-            </View>
-
-            <View style={styles.section}>
-              <Text style={typography.captionBold}>Họ và tên *</Text>
-              <TextInput
-                value={hoTen}
-                onChangeText={setHoTen}
-                placeholder="vd: Trần Minh Khang"
-                placeholderTextColor={colors.inkFaint}
-                style={styles.input}
-              />
-              {fieldErrors.ho_ten ? <Text style={styles.fieldErr}>{fieldErrors.ho_ten}</Text> : null}
-            </View>
-
-            <View style={styles.row}>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Số điện thoại *</Text>
-                <TextInput
-                  value={phone}
-                  onChangeText={setPhone}
-                  placeholder="0905112233"
-                  placeholderTextColor={colors.inkFaint}
-                  keyboardType="phone-pad"
-                  style={styles.input}
-                />
-                {fieldErrors.so_dien_thoai ? (
-                  <Text style={styles.fieldErr}>{fieldErrors.so_dien_thoai}</Text>
-                ) : null}
-              </View>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Số CCCD (9/12 số) *</Text>
-                <TextInput
-                  value={cccd}
-                  onChangeText={setCccd}
-                  placeholder="048099112233"
-                  placeholderTextColor={colors.inkFaint}
-                  keyboardType="number-pad"
-                  style={styles.input}
-                />
-                {fieldErrors.cccd ? <Text style={styles.fieldErr}>{fieldErrors.cccd}</Text> : null}
-              </View>
-            </View>
-
-            <View style={styles.row}>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Ngày sinh (YYYY-MM-DD)</Text>
-                <TextInput
-                  value={birthDate}
-                  onChangeText={setBirthDate}
-                  placeholder="2000-06-15"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-                {fieldErrors.ngay_sinh ? (
-                  <Text style={styles.fieldErr}>{fieldErrors.ngay_sinh}</Text>
-                ) : null}
-              </View>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Lương cơ bản / ca (VNĐ)</Text>
-                <TextInput
-                  value={salary}
-                  onChangeText={(txt) => setSalary(txt.replace(/\D/g, ''))}
-                  keyboardType="number-pad"
-                  style={styles.input}
-                />
-                {fieldErrors.luong_co_ban_ca ? (
-                  <Text style={styles.fieldErr}>{fieldErrors.luong_co_ban_ca}</Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={typography.captionBold}>Tên đăng nhập *</Text>
-              <TextInput
-                value={username}
-                onChangeText={setUsername}
-                placeholder="vd: waiter.khang"
-                placeholderTextColor={colors.inkFaint}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={styles.input}
-              />
-              {fieldErrors.ten_dang_nhap ? (
-                <Text style={styles.fieldErr}>{fieldErrors.ten_dang_nhap}</Text>
-              ) : null}
-            </View>
-
-            <View style={styles.row}>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Mật khẩu (≥ 6 ký tự) *</Text>
-                <TextInput
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="••••••"
-                  placeholderTextColor={colors.inkFaint}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  style={styles.input}
-                />
-                {fieldErrors.mat_khau ? (
-                  <Text style={styles.fieldErr}>{fieldErrors.mat_khau}</Text>
-                ) : null}
-              </View>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Xác nhận mật khẩu *</Text>
-                <TextInput
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                  placeholder="••••••"
-                  placeholderTextColor={colors.inkFaint}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  style={styles.input}
-                />
-                {fieldErrors.xac_nhan_mat_khau ? (
-                  <Text style={styles.fieldErr}>{fieldErrors.xac_nhan_mat_khau}</Text>
-                ) : null}
-              </View>
-            </View>
-
-            {errorMsg ? (
-              <View style={styles.errorBox}>
-                <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
-              </View>
-            ) : null}
-          </ScrollView>
-
-          <AppButton
-            label={submitting ? 'Đang tạo tài khoản...' : 'Tạo hồ sơ & Cấp tài khoản'}
-            variant="primary"
-            loading={submitting}
-            icon={<UserPlus size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
+          {fieldErrors.ma_vai_tro ? (
+            <Text style={styles.fieldErr}>{fieldErrors.ma_vai_tro}</Text>
+          ) : null}
         </View>
-      </View>
-    </Modal>
+
+        <View style={styles.section}>
+          <Text style={typography.captionBold}>Họ và tên *</Text>
+          <TextInput
+            value={hoTen}
+            onChangeText={setHoTen}
+            placeholder="vd: Trần Minh Khang"
+            placeholderTextColor={colors.inkFaint}
+            style={styles.input}
+          />
+          {fieldErrors.ho_ten ? <Text style={styles.fieldErr}>{fieldErrors.ho_ten}</Text> : null}
+        </View>
+
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Số điện thoại *</Text>
+            <TextInput
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="0905112233"
+              placeholderTextColor={colors.inkFaint}
+              keyboardType="phone-pad"
+              style={styles.input}
+            />
+            {fieldErrors.so_dien_thoai ? (
+              <Text style={styles.fieldErr}>{fieldErrors.so_dien_thoai}</Text>
+            ) : null}
+          </View>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Số CCCD (9/12 số) *</Text>
+            <TextInput
+              value={cccd}
+              onChangeText={setCccd}
+              placeholder="048099112233"
+              placeholderTextColor={colors.inkFaint}
+              keyboardType="number-pad"
+              style={styles.input}
+            />
+            {fieldErrors.cccd ? <Text style={styles.fieldErr}>{fieldErrors.cccd}</Text> : null}
+          </View>
+        </View>
+
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Ngày sinh (YYYY-MM-DD)</Text>
+            <TextInput
+              value={birthDate}
+              onChangeText={setBirthDate}
+              placeholder="2000-06-15"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+            {fieldErrors.ngay_sinh ? (
+              <Text style={styles.fieldErr}>{fieldErrors.ngay_sinh}</Text>
+            ) : null}
+          </View>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Lương cơ bản / ca (VNĐ)</Text>
+            <TextInput
+              value={salary}
+              onChangeText={(txt) => setSalary(txt.replace(/\D/g, ''))}
+              keyboardType="number-pad"
+              style={styles.input}
+            />
+            {fieldErrors.luong_co_ban_ca ? (
+              <Text style={styles.fieldErr}>{fieldErrors.luong_co_ban_ca}</Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={typography.captionBold}>Tên đăng nhập *</Text>
+          <TextInput
+            value={username}
+            onChangeText={setUsername}
+            placeholder="vd: waiter.khang"
+            placeholderTextColor={colors.inkFaint}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.input}
+          />
+          {fieldErrors.ten_dang_nhap ? (
+            <Text style={styles.fieldErr}>{fieldErrors.ten_dang_nhap}</Text>
+          ) : null}
+        </View>
+
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Mật khẩu (≥ 6 ký tự) *</Text>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              placeholder="••••••"
+              placeholderTextColor={colors.inkFaint}
+              secureTextEntry
+              autoCapitalize="none"
+              style={styles.input}
+            />
+            {fieldErrors.mat_khau ? (
+              <Text style={styles.fieldErr}>{fieldErrors.mat_khau}</Text>
+            ) : null}
+          </View>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Xác nhận mật khẩu *</Text>
+            <TextInput
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="••••••"
+              placeholderTextColor={colors.inkFaint}
+              secureTextEntry
+              autoCapitalize="none"
+              style={styles.input}
+            />
+            {fieldErrors.xac_nhan_mat_khau ? (
+              <Text style={styles.fieldErr}>{fieldErrors.xac_nhan_mat_khau}</Text>
+            ) : null}
+          </View>
+        </View>
+
+        {errorMsg ? (
+          <View style={styles.errorBox}>
+            <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '92%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[3],
     paddingBottom: spacing[2],

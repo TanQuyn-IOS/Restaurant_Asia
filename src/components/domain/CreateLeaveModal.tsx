@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,10 +7,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { CalendarOff, X } from 'lucide-react-native';
+import { CalendarOff } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
+import { getLocalIsoDate } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
 
 interface CreateLeaveModalProps {
@@ -40,7 +41,7 @@ export function CreateLeaveModal({
   const [staffId, setStaffId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [coverStaffId, setCoverStaffId] = useState<string>('');
-  const [leaveDate, setLeaveDate] = useState(new Date().toISOString().slice(0, 10));
+  const [leaveDate, setLeaveDate] = useState(() => getLocalIsoDate());
   const [reason, setReason] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const wasVisibleRef = useRef(false);
@@ -55,10 +56,21 @@ export function CreateLeaveModal({
     const firstCover =
       snapshot.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien !== initialStaff)?.ma_nhan_vien ?? '';
     setCoverStaffId(firstCover);
-    setLeaveDate(new Date().toISOString().slice(0, 10));
+    setLeaveDate(getLocalIsoDate());
     setReason('');
     setErrorMsg(null);
   }, [visible, defaultStaffId, snapshot.tbl_nhan_vien, snapshot.tbl_ca_lam_viec]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (!staffId) {
+      const initialStaff = defaultStaffId || snapshot.tbl_nhan_vien[0]?.ma_nhan_vien || '';
+      if (initialStaff) setStaffId(initialStaff);
+    }
+    if (!shiftId && snapshot.tbl_ca_lam_viec[0]?.ma_ca) {
+      setShiftId(snapshot.tbl_ca_lam_viec[0].ma_ca);
+    }
+  }, [visible, staffId, shiftId, defaultStaffId, snapshot.tbl_nhan_vien, snapshot.tbl_ca_lam_viec]);
 
   const handleSubmit = () => {
     setErrorMsg(null);
@@ -137,106 +149,74 @@ export function CreateLeaveModal({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Tạo đơn xin nghỉ phép</Text>
-              <Text style={typography.caption}>
-                Hệ thống tự động xếp vào nhóm Đã / Đang / Sắp nghỉ theo ngày
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      title="Tạo đơn xin nghỉ phép"
+      subtitle="Hệ thống tự động xếp vào nhóm Đã / Đang / Sắp nghỉ theo ngày"
+      maxHeight="90%"
+      closeAccessibilityLabel="Đóng hộp thoại xin nghỉ"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label="Gửi đơn xin nghỉ phép"
+          variant="gold"
+          icon={<CalendarOff size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
+      <ScrollView
+        nestedScrollEnabled
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
+        {canChooseAnyStaff ? (
+          <FilterSelectPanel summaryPrefix="Nhân viên xin nghỉ *" groups={staffGroup} />
+        ) : null}
 
-          <ScrollView
-            nestedScrollEnabled
-            contentContainerStyle={styles.body}
-            keyboardShouldPersistTaps="handled"
-          >
-            {canChooseAnyStaff ? (
-              <FilterSelectPanel summaryPrefix="Nhân viên xin nghỉ *" groups={staffGroup} />
-            ) : null}
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Ngày nghỉ (YYYY-MM-DD)</Text>
-              <TextInput
-                value={leaveDate}
-                onChangeText={setLeaveDate}
-                placeholder="2026-12-03"
-                placeholderTextColor={colors.inkFaint}
-                style={styles.input}
-              />
-            </View>
-
-            <FilterSelectPanel summaryPrefix="Ca xin nghỉ *" groups={shiftGroup} />
-
-            <FilterSelectPanel
-              summaryPrefix="Người đề xuất trực thay ca"
-              groups={coverGroup}
-              onResetAll={() => setCoverStaffId('')}
-            />
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Lý do nghỉ phép *</Text>
-              <TextInput
-                value={reason}
-                onChangeText={setReason}
-                placeholder="vd: Việc gia đình, khám sức khỏe định kỳ..."
-                placeholderTextColor={colors.inkFaint}
-                multiline
-                style={[styles.input, styles.textArea]}
-              />
-            </View>
-
-            {errorMsg ? (
-              <View style={styles.errorBox}>
-                <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
-              </View>
-            ) : null}
-          </ScrollView>
-
-          <AppButton
-            label="Gửi đơn xin nghỉ phép"
-            variant="gold"
-            icon={<CalendarOff size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
+        <View style={styles.section}>
+          <Text style={typography.smallBold}>Ngày nghỉ (YYYY-MM-DD)</Text>
+          <TextInput
+            value={leaveDate}
+            onChangeText={setLeaveDate}
+            placeholder="2026-12-03"
+            placeholderTextColor={colors.inkFaint}
+            style={styles.input}
           />
         </View>
-      </View>
-    </Modal>
+
+        <FilterSelectPanel summaryPrefix="Ca xin nghỉ *" groups={shiftGroup} />
+
+        <FilterSelectPanel
+          summaryPrefix="Người đề xuất trực thay ca"
+          groups={coverGroup}
+          onResetAll={() => setCoverStaffId('')}
+        />
+
+        <View style={styles.section}>
+          <Text style={typography.smallBold}>Lý do nghỉ phép *</Text>
+          <TextInput
+            value={reason}
+            onChangeText={setReason}
+            placeholder="vd: Việc gia đình, khám sức khỏe định kỳ..."
+            placeholderTextColor={colors.inkFaint}
+            multiline
+            style={[styles.input, styles.textArea]}
+          />
+        </View>
+
+        {errorMsg ? (
+          <View style={styles.errorBox}>
+            <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[4],
     paddingBottom: spacing[2],

@@ -5,7 +5,7 @@ import type {
   RoleCode,
   SoQuyDongTien,
 } from '@/types/database';
-import { isValidIsoDateString } from './businessRules';
+import { getLocalIsoDate, isValidIsoDateString } from './businessRules';
 
 export interface CashflowSummary {
   openingTotal: number;
@@ -232,7 +232,7 @@ export function enrichInventoryItems(snapshot: DatabaseSnapshot): EnrichedIngred
 
 export function validateImportOrderInput(
   input: ImportOrderInput,
-  todayIso = new Date().toISOString().slice(0, 10),
+  todayIso = getLocalIsoDate(),
 ): ImportOrderValidationResult {
   const errors: Partial<Record<keyof ImportOrderInput, string>> = {};
   const qty = Number(input.so_luong_nhap);

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -27,6 +26,7 @@ import type { CuisineSchool, MonAn } from '@/types/database';
 import {
   calculateCompletedOrderBill,
   canCancelOrderItem,
+  canLockBillForOrder,
   canOperateFloorRole,
   canReleaseTableWithDeleteButton,
   formatVnd,
@@ -35,6 +35,7 @@ import {
   getTableStatusLabel,
 } from '@/domain/businessRules';
 import { parseTableOriginNote } from '@/domain/tableOriginTag';
+import { confirmActionDialog } from '@/services/confirmDialog';
 import { useMobileStore } from '@/store/useMobileStore';
 import { colors, fonts, radius, shadows, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
@@ -207,19 +208,20 @@ export default function WaitstaffTableOrderScreen() {
   };
 
   const confirmLockBill = () => {
-    if (!billCalc) return;
-    Alert.alert(
-      'Xác nhận đối chiếu & Chốt Bill?',
-      `Tổng tiền ${billCalc.completedItemsCount} món hoàn thành: ${formatVnd(billCalc.tongTienPhaiTra)}. Các món đang ở trạng thái Chờ bếp sẽ tự hủy, bàn chuyển sang quầy Thu ngân (Read-Only).`,
-      [
-        { text: 'Kiểm tra thêm', style: 'cancel' },
-        {
-          text: 'Chốt Bill ngay',
-          style: 'destructive',
-          onPress: () => lockBillAndSendToCashier(tableId),
-        },
-      ],
-    );
+    if (!billCalc || !activeOrder) return;
+    const lockCheck = canLockBillForOrder(snapshot, activeOrder.ma_order);
+    if (!lockCheck.allowed) {
+      lockBillAndSendToCashier(tableId);
+      return;
+    }
+    confirmActionDialog({
+      title: 'Xác nhận đối chiếu & Chốt Bill?',
+      message: `Tổng tiền ${billCalc.completedItemsCount} món hoàn thành: ${formatVnd(billCalc.tongTienPhaiTra)}. Các món đang ở trạng thái Chờ bếp sẽ tự hủy, bàn chuyển sang quầy Thu ngân (Read-Only).`,
+      confirmText: 'Chốt Bill ngay',
+      cancelText: 'Kiểm tra thêm',
+      destructive: true,
+      onConfirm: () => lockBillAndSendToCashier(tableId),
+    });
   };
 
   const onRefresh = async () => {
@@ -459,13 +461,22 @@ export default function WaitstaffTableOrderScreen() {
                 </View>
 
                 {canAddOrModify ? (
-                  <AppButton
-                    label="CHỐT BILL · Chuyển sang Thu ngân"
-                    variant="primary"
-                    disabled={billCalc.completedItemsCount === 0}
-                    onPress={confirmLockBill}
-                    fullWidth
-                  />
+                  <>
+                    {activeOrder && !canLockBillForOrder(snapshot, activeOrder.ma_order).allowed ? (
+                      <Text style={[typography.caption, { color: colors.stBillingInk }]}>
+                        {canLockBillForOrder(snapshot, activeOrder.ma_order).reason}
+                      </Text>
+                    ) : null}
+                    <AppButton
+                      label="CHỐT BILL · Chuyển sang Thu ngân"
+                      variant="primary"
+                      disabled={
+                        !activeOrder || !canLockBillForOrder(snapshot, activeOrder.ma_order).allowed
+                      }
+                      onPress={confirmLockBill}
+                      fullWidth
+                    />
+                  </>
                 ) : canOperateFloor ? (
                   <AppButton
                     label="DELETE · Dọn sạch & Giải phóng bàn"

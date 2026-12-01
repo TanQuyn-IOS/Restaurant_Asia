@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,12 +7,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { PackagePlus, X } from 'lucide-react-native';
+import { PackagePlus } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
 import { validateImportOrderInput, type ImportOrderInput } from '@/domain/ownerFinance';
-import { formatVnd } from '@/domain/businessRules';
+import { formatVnd, getLocalIsoDate } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
 
 interface ImportStockModalProps {
@@ -26,7 +26,7 @@ interface ImportStockModalProps {
 
 function defaultExpiryDate(): string {
   const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
-  return d.toISOString().slice(0, 10);
+  return getLocalIsoDate(d);
 }
 
 export function ImportStockModal({
@@ -63,6 +63,26 @@ export function ImportStockModal({
     setFundType('TaiKhoanNganHang');
     setErrorMsg(null);
   }, [visible, preselectedIngredientId, snapshot.tbl_nguyen_lieu, snapshot.tbl_nha_cung_cap]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (!ingredientId && snapshot.tbl_nguyen_lieu[0]) {
+      const ing =
+        snapshot.tbl_nguyen_lieu.find((n) => n.ma_nguyen_lieu === preselectedIngredientId) ??
+        snapshot.tbl_nguyen_lieu[0];
+      setIngredientId(ing.ma_nguyen_lieu);
+    }
+    if (!supplierId && snapshot.tbl_nha_cung_cap[0]?.ma_nha_cung_cap) {
+      setSupplierId(snapshot.tbl_nha_cung_cap[0].ma_nha_cung_cap);
+    }
+  }, [
+    visible,
+    ingredientId,
+    supplierId,
+    preselectedIngredientId,
+    snapshot.tbl_nguyen_lieu,
+    snapshot.tbl_nha_cung_cap,
+  ]);
 
   const parsedQty = Number(qtyText.replace(',', '.')) || 0;
   const parsedPrice = Number(priceText.replace(/\D/g, '')) || 0;
@@ -155,179 +175,147 @@ export function ImportStockModal({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Lập phiếu nhập kho nguyên liệu</Text>
-              <Text style={typography.caption}>
-                Cộng tồn tự động, tính giá bình quân & ghi ChiNhapHang vào Sổ quỹ Chủ
+    <BottomSheetModal
+      visible={visible}
+      title="Lập phiếu nhập kho nguyên liệu"
+      subtitle="Cộng tồn tự động, tính giá bình quân & ghi ChiNhapHang vào Sổ quỹ Chủ"
+      maxHeight="90%"
+      closeAccessibilityLabel="Đóng hộp thoại nhập kho"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label="Duyệt phiếu nhập & Ghi Sổ quỹ"
+          variant="primary"
+          icon={<PackagePlus size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
+      <ScrollView
+        nestedScrollEnabled
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+      >
+        <FilterSelectPanel summaryPrefix="Nguyên liệu nhập kho *" groups={ingredientGroup} />
+        <FilterSelectPanel summaryPrefix="Nhà cung cấp *" groups={supplierGroup} />
+
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>
+              Số lượng ({selectedIngredient?.don_vi_tinh ?? 'ĐVT'})
+            </Text>
+            <TextInput
+              value={qtyText}
+              onChangeText={setQtyText}
+              keyboardType="decimal-pad"
+              placeholder="10"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+          </View>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Đơn giá nhập (VNĐ)</Text>
+            <TextInput
+              value={priceText}
+              onChangeText={(txt) => setPriceText(txt.replace(/\D/g, ''))}
+              keyboardType="number-pad"
+              placeholder="150000"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+          </View>
+        </View>
+
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Thanh toán ngay (VNĐ)</Text>
+            <TextInput
+              value={paidText}
+              onChangeText={(txt) => setPaidText(txt.replace(/\D/g, ''))}
+              keyboardType="number-pad"
+              placeholder="0"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+          </View>
+          <View style={styles.half}>
+            <Text style={typography.captionBold}>Hạn sử dụng (YYYY-MM-DD)</Text>
+            <TextInput
+              value={expiryDate}
+              onChangeText={setExpiryDate}
+              placeholder="2026-12-20"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={typography.smallBold}>Nguồn quỹ chi nhập hàng</Text>
+          <View style={styles.row}>
+            <Pressable
+              onPress={() => setFundType('TaiKhoanNganHang')}
+              style={[
+                styles.fundBtn,
+                fundType === 'TaiKhoanNganHang' && styles.fundBtnActive,
+              ]}
+            >
+              <Text
+                style={[
+                  typography.captionBold,
+                  fundType === 'TaiKhoanNganHang' && { color: colors.white },
+                ]}
+              >
+                Tài khoản ngân hàng
               </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
+            </Pressable>
+            <Pressable
+              onPress={() => setFundType('TienMat')}
+              style={[styles.fundBtn, fundType === 'TienMat' && styles.fundBtnActive]}
+            >
+              <Text
+                style={[
+                  typography.captionBold,
+                  fundType === 'TienMat' && { color: colors.white },
+                ]}
+              >
+                Tiền mặt tại két
+              </Text>
             </Pressable>
           </View>
-
-          <ScrollView
-            nestedScrollEnabled
-            contentContainerStyle={styles.body}
-            keyboardShouldPersistTaps="handled"
-          >
-            <FilterSelectPanel summaryPrefix="Nguyên liệu nhập kho *" groups={ingredientGroup} />
-            <FilterSelectPanel summaryPrefix="Nhà cung cấp *" groups={supplierGroup} />
-
-            <View style={styles.row}>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>
-                  Số lượng ({selectedIngredient?.don_vi_tinh ?? 'ĐVT'})
-                </Text>
-                <TextInput
-                  value={qtyText}
-                  onChangeText={setQtyText}
-                  keyboardType="decimal-pad"
-                  placeholder="10"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-              </View>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Đơn giá nhập (VNĐ)</Text>
-                <TextInput
-                  value={priceText}
-                  onChangeText={(txt) => setPriceText(txt.replace(/\D/g, ''))}
-                  keyboardType="number-pad"
-                  placeholder="150000"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-              </View>
-            </View>
-
-            <View style={styles.row}>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Thanh toán ngay (VNĐ)</Text>
-                <TextInput
-                  value={paidText}
-                  onChangeText={(txt) => setPaidText(txt.replace(/\D/g, ''))}
-                  keyboardType="number-pad"
-                  placeholder="0"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-              </View>
-              <View style={styles.half}>
-                <Text style={typography.captionBold}>Hạn sử dụng (YYYY-MM-DD)</Text>
-                <TextInput
-                  value={expiryDate}
-                  onChangeText={setExpiryDate}
-                  placeholder="2026-12-20"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Nguồn quỹ chi nhập hàng</Text>
-              <View style={styles.row}>
-                <Pressable
-                  onPress={() => setFundType('TaiKhoanNganHang')}
-                  style={[
-                    styles.fundBtn,
-                    fundType === 'TaiKhoanNganHang' && styles.fundBtnActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      typography.captionBold,
-                      fundType === 'TaiKhoanNganHang' && { color: colors.white },
-                    ]}
-                  >
-                    Tài khoản ngân hàng
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setFundType('TienMat')}
-                  style={[styles.fundBtn, fundType === 'TienMat' && styles.fundBtnActive]}
-                >
-                  <Text
-                    style={[
-                      typography.captionBold,
-                      fundType === 'TienMat' && { color: colors.white },
-                    ]}
-                  >
-                    Tiền mặt tại két
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.summaryBox}>
-              <View style={styles.summaryRow}>
-                <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
-                  Tổng giá trị lô hàng
-                </Text>
-                <Text style={[typography.tabular, { flexShrink: 0 }]}>
-                  {formatVnd(preview.totalAmount)}
-                </Text>
-              </View>
-              <View style={styles.summaryRow}>
-                <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
-                  Ghi nợ nhà cung cấp
-                </Text>
-                <Text style={[typography.tabular, { flexShrink: 0, color: colors.stBookedInk }]}>
-                  {formatVnd(preview.debtAmount)}
-                </Text>
-              </View>
-            </View>
-
-            {errorMsg ? (
-              <View style={styles.errorBox}>
-                <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
-              </View>
-            ) : null}
-          </ScrollView>
-
-          <AppButton
-            label="Duyệt phiếu nhập & Ghi Sổ quỹ"
-            variant="primary"
-            icon={<PackagePlus size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
         </View>
-      </View>
-    </Modal>
+
+        <View style={styles.summaryBox}>
+          <View style={styles.summaryRow}>
+            <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
+              Tổng giá trị lô hàng
+            </Text>
+            <Text style={[typography.tabular, { flexShrink: 0 }]}>
+              {formatVnd(preview.totalAmount)}
+            </Text>
+          </View>
+          <View style={styles.summaryRow}>
+            <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
+              Ghi nợ nhà cung cấp
+            </Text>
+            <Text style={[typography.tabular, { flexShrink: 0, color: colors.stBookedInk }]}>
+              {formatVnd(preview.debtAmount)}
+            </Text>
+          </View>
+        </View>
+
+        {errorMsg ? (
+          <View style={styles.errorBox}>
+            <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[3],
     paddingBottom: spacing[2],

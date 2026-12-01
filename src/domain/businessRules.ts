@@ -22,6 +22,16 @@ export function toSqlTimestamp(date = new Date()): string {
   return date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** Trả về ngày địa phương chuẩn `YYYY-MM-DD` (tránh lệch ngày trước 07:00 sáng UTC+7). */
+export function getLocalIsoDate(date = new Date()): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/** Trả về giờ địa phương `HH:MM:SS` để hiển thị thông báo Ting/đồng bộ. */
+export function getLocalTimeString(date = new Date()): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
 export function formatVnd(amount: number): string {
   const safe = Math.round(Number(amount) || 0);
   return `${safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ`;
@@ -259,10 +269,40 @@ export function verifyRbacPermission(
 }
 
 /**
+ * Kiểm tra điều kiện Chốt Bill chuyển sang Thu ngân:
+ * - Chặn khi vẫn còn món Bếp đang nấu (`DangCheBien`) tránh lệch tổng tiền với POS.
+ * - Phải có ít nhất 1 món `HoanThanh` hoặc `DaPhucVu` (FR-15).
+ */
+export function canLockBillForOrder(
+  snapshot: DatabaseSnapshot,
+  maOrder: string,
+): { allowed: boolean; reason?: string } {
+  const cookingItemsCount = snapshot.tbl_chi_tiet_don_goi.filter(
+    (i) => i.ma_order === maOrder && i.trang_thai_mon === 'DangCheBien',
+  ).length;
+  if (cookingItemsCount > 0) {
+    return {
+      allowed: false,
+      reason: `Còn ${cookingItemsCount} món Bếp đang chế biến — vui lòng chờ Bếp bấm Hoàn thành rồi mới Chốt Bill!`,
+    };
+  }
+
+  const billCalc = calculateCompletedOrderBill(snapshot, maOrder);
+  if (billCalc.completedItemsCount === 0) {
+    return {
+      allowed: false,
+      reason: 'Chưa có món ăn nào Bếp bấm Hoàn thành, chưa thể chốt Bill tính tiền!',
+    };
+  }
+
+  return { allowed: true };
+}
+
+/**
  * FR-21: Phân loại 3 trạng thái nghỉ phép ĐÃ NGHỈ - ĐANG NGHỈ - SẮP NGHỈ.
  */
 export function classifyLeaveThreeState(ngayNghi: string, referenceDate?: string): LeaveThreeState {
-  const ref = referenceDate ?? new Date().toISOString().slice(0, 10);
+  const ref = referenceDate ?? getLocalIsoDate();
   if (ngayNghi < ref) return 'DaNghi';
   if (ngayNghi === ref) return 'DangNghi';
   return 'SapNghi';

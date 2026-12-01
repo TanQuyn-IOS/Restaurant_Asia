@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Banknote, CheckCircle2, CreditCard, QrCode, X } from 'lucide-react-native';
+import { Banknote, CheckCircle2, CreditCard, QrCode } from 'lucide-react-native';
 import type { PaymentMethodType } from '@/types/database';
 import {
   calculateCashChange,
@@ -20,6 +19,7 @@ import {
 import { formatVnd } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface PaymentSheetProps {
   visible: boolean;
@@ -101,233 +101,200 @@ export function PaymentSheet({ visible, item, onClose, onConfirm }: PaymentSheet
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Thu tiền {item.tableName}</Text>
-              <Text style={typography.caption}>
-                {item.invoice.ma_hoa_don} · Ghi nhận ThuHoaDon vào Sổ quỹ Chủ
-              </Text>
-            </View>
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Đóng hộp thoại thanh toán"
-            >
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      title={`Thu tiền ${item.tableName}`}
+      subtitle={`${item.invoice.ma_hoa_don} · Ghi nhận ThuHoaDon vào Sổ quỹ Chủ`}
+      maxHeight="90%"
+      closeAccessibilityLabel="Đóng hộp thoại thanh toán"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label="Hoàn tất thu tiền & Ghi Sổ quỹ"
+          variant="success"
+          icon={<CheckCircle2 size={16} color={colors.white} />}
+          onPress={handleConfirm}
+          fullWidth
+        />
+      }
+    >
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {/* Tổng phải thu */}
+        <View style={styles.dueBox}>
+          <Text style={typography.captionBold}>SỐ TIỀN THỰC THU</Text>
+          <Text style={[typography.hero, { color: colors.primary, fontSize: typeScale.xl }]}>
+            {formatVnd(amountDue)}
+          </Text>
+        </View>
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            {/* Tổng phải thu */}
-            <View style={styles.dueBox}>
-              <Text style={typography.captionBold}>SỐ TIỀN THỰC THU</Text>
-              <Text style={[typography.hero, { color: colors.primary, fontSize: typeScale.xl }]}>
-                {formatVnd(amountDue)}
-              </Text>
-            </View>
-
-            {/* Chọn phương thức thanh toán */}
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Phương thức thanh toán</Text>
-              <View style={styles.methodRow}>
-                {METHODS.map((m) => {
-                  const active = method === m.id;
-                  return (
-                    <Pressable
-                      key={m.id}
-                      onPress={() => {
-                        setMethod(m.id);
-                        setErrorMsg(null);
-                      }}
-                      style={[styles.methodBtn, active && styles.methodBtnActive]}
-                    >
-                      {m.id === 'TienMat' ? (
-                        <Banknote size={16} color={active ? colors.white : colors.inkSoft} />
-                      ) : m.id === 'TheNganHang' ? (
-                        <CreditCard size={16} color={active ? colors.white : colors.inkSoft} />
-                      ) : (
-                        <QrCode size={16} color={active ? colors.white : colors.inkSoft} />
-                      )}
-                      <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                        {m.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Nhập tiền mặt + gợi ý mệnh giá */}
-            {method === 'TienMat' ? (
-              <View style={styles.section}>
-                <Text style={typography.smallBold}>Tiền khách đưa (VNĐ)</Text>
-                <TextInput
-                  value={cashInput}
-                  onChangeText={(txt) => setCashInput(txt.replace(/[^\d]/g, ''))}
-                  keyboardType="number-pad"
-                  placeholder="Nhập số tiền nhận"
-                  placeholderTextColor={colors.inkFaint}
-                  style={styles.input}
-                />
-                <View style={styles.quickRow}>
-                  {quickAmounts.map((amt) => (
-                    <Pressable
-                      key={amt}
-                      onPress={() => setCashInput(String(amt))}
-                      style={[
-                        styles.quickChip,
-                        parsedCash === amt && styles.quickChipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          typography.captionBold,
-                          parsedCash === amt && { color: colors.primary },
-                        ]}
-                      >
-                        {formatVnd(amt)}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-
-                <View style={styles.changeBox}>
-                  <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
-                    {cashCalc.sufficient ? 'Tiền thối lại khách' : 'Còn thiếu'}
+        {/* Chọn phương thức thanh toán */}
+        <View style={styles.section}>
+          <Text style={typography.smallBold}>Phương thức thanh toán</Text>
+          <View style={styles.methodRow}>
+            {METHODS.map((m) => {
+              const active = method === m.id;
+              return (
+                <Pressable
+                  key={m.id}
+                  onPress={() => {
+                    setMethod(m.id);
+                    setErrorMsg(null);
+                  }}
+                  style={[styles.methodBtn, active && styles.methodBtnActive]}
+                >
+                  {m.id === 'TienMat' ? (
+                    <Banknote size={16} color={active ? colors.white : colors.inkSoft} />
+                  ) : m.id === 'TheNganHang' ? (
+                    <CreditCard size={16} color={active ? colors.white : colors.inkSoft} />
+                  ) : (
+                    <QrCode size={16} color={active ? colors.white : colors.inkSoft} />
+                  )}
+                  <Text style={[typography.captionBold, active && { color: colors.white }]}>
+                    {m.label}
                   </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Nhập tiền mặt + gợi ý mệnh giá */}
+        {method === 'TienMat' ? (
+          <View style={styles.section}>
+            <Text style={typography.smallBold}>Tiền khách đưa (VNĐ)</Text>
+            <TextInput
+              value={cashInput}
+              onChangeText={(txt) => setCashInput(txt.replace(/[^\d]/g, ''))}
+              keyboardType="number-pad"
+              placeholder="Nhập số tiền nhận"
+              placeholderTextColor={colors.inkFaint}
+              style={styles.input}
+            />
+            <View style={styles.quickRow}>
+              {quickAmounts.map((amt) => (
+                <Pressable
+                  key={amt}
+                  onPress={() => setCashInput(String(amt))}
+                  style={[
+                    styles.quickChip,
+                    parsedCash === amt && styles.quickChipActive,
+                  ]}
+                >
                   <Text
                     style={[
-                      typography.tabular,
-                      {
-                        flexShrink: 0,
-                        color: cashCalc.sufficient ? colors.stEmptyInk : colors.stServingInk,
-                      },
+                      typography.captionBold,
+                      parsedCash === amt && { color: colors.primary },
                     ]}
                   >
-                    {formatVnd(cashCalc.sufficient ? cashCalc.change : cashCalc.shortfall)}
+                    {formatVnd(amt)}
                   </Text>
-                </View>
-              </View>
-            ) : method === 'ChuyenKhoanQR' ? (
-              <View style={styles.vietQrBox}>
-                <View style={styles.inlineRow}>
-                  <QrCode size={20} color={colors.goldInk} />
-                  <Text style={[typography.smallBold, { color: colors.goldInk, flex: 1 }]}>
-                    Thông tin chuyển khoản VietQR
-                  </Text>
-                </View>
-                <Text style={typography.small}>
-                  Ngân hàng: <Text style={typography.smallBold}>MB Bank (Quân Đội)</Text>
-                </Text>
-                <Text style={typography.small}>
-                  Số tài khoản: <Text style={typography.tabular}>09018889999</Text> · ATELIER D&apos;ASIE
-                </Text>
-                <Text style={typography.small}>
-                  Nội dung CK:{' '}
-                  <Text style={typography.smallBold}>
-                    ACRMS {item.invoice.ma_hoa_don} {item.maBan}
-                  </Text>
-                </Text>
-                <Text style={typography.small}>
-                  Số tiền đúng:{' '}
-                  <Text style={[typography.tabular, { color: colors.primary }]}>
-                    {formatVnd(amountDue)}
-                  </Text>
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.cardPosBox}>
-                <Text style={typography.small}>
-                  Quẹt thẻ Visa / Mastercard / Napas đúng số tiền{' '}
-                  <Text style={typography.tabular}>{formatVnd(amountDue)}</Text> trên máy POS rồi
-                  bấm xác nhận bên dưới.
-                </Text>
-              </View>
-            )}
-
-            {/* Công tắc Xuất hóa đơn đỏ VAT */}
-            <View style={styles.vatCard}>
-              <View style={styles.vatHeader}>
-                <View style={styles.headerLeft}>
-                  <Text style={typography.smallBold}>Xuất hóa đơn đỏ VAT (Khách đoàn)</Text>
-                  <Text style={typography.caption}>
-                    Nhập tên doanh nghiệp và MST 10 hoặc 13 chữ số
-                  </Text>
-                </View>
-                <Switch
-                  value={issueVat}
-                  onValueChange={setIssueVat}
-                  trackColor={{ false: colors.lineStrong, true: colors.gold }}
-                  thumbColor={colors.white}
-                />
-              </View>
-
-              {issueVat ? (
-                <View style={styles.vatFields}>
-                  <TextInput
-                    value={companyName}
-                    onChangeText={setCompanyName}
-                    placeholder="Tên công ty / Đơn vị nhận hóa đơn *"
-                    placeholderTextColor={colors.inkFaint}
-                    style={styles.input}
-                  />
-                  <TextInput
-                    value={taxCode}
-                    onChangeText={setTaxCode}
-                    placeholder="Mã số thuế (vd: 0401987654 hoặc 0300465937-005) *"
-                    placeholderTextColor={colors.inkFaint}
-                    keyboardType="numbers-and-punctuation"
-                    style={styles.input}
-                  />
-                </View>
-              ) : null}
+                </Pressable>
+              ))}
             </View>
 
-            {errorMsg ? (
-              <View style={styles.errorBox}>
-                <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
-              </View>
-            ) : null}
-          </ScrollView>
+            <View style={styles.changeBox}>
+              <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
+                {cashCalc.sufficient ? 'Tiền thối lại khách' : 'Còn thiếu'}
+              </Text>
+              <Text
+                style={[
+                  typography.tabular,
+                  {
+                    flexShrink: 0,
+                    color: cashCalc.sufficient ? colors.stEmptyInk : colors.stServingInk,
+                  },
+                ]}
+              >
+                {formatVnd(cashCalc.sufficient ? cashCalc.change : cashCalc.shortfall)}
+              </Text>
+            </View>
+          </View>
+        ) : method === 'ChuyenKhoanQR' ? (
+          <View style={styles.vietQrBox}>
+            <View style={styles.inlineRow}>
+              <QrCode size={20} color={colors.goldInk} />
+              <Text style={[typography.smallBold, { color: colors.goldInk, flex: 1 }]}>
+                Thông tin chuyển khoản VietQR
+              </Text>
+            </View>
+            <Text style={typography.small}>
+              Ngân hàng: <Text style={typography.smallBold}>MB Bank (Quân Đội)</Text>
+            </Text>
+            <Text style={typography.small}>
+              Số tài khoản: <Text style={typography.tabular}>09018889999</Text> · ATELIER D&apos;ASIE
+            </Text>
+            <Text style={typography.small}>
+              Nội dung CK:{' '}
+              <Text style={typography.smallBold}>
+                ACRMS {item.invoice.ma_hoa_don} {item.maBan}
+              </Text>
+            </Text>
+            <Text style={typography.small}>
+              Số tiền đúng:{' '}
+              <Text style={[typography.tabular, { color: colors.primary }]}>
+                {formatVnd(amountDue)}
+              </Text>
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.cardPosBox}>
+            <Text style={typography.small}>
+              Quẹt thẻ Visa / Mastercard / Napas đúng số tiền{' '}
+              <Text style={typography.tabular}>{formatVnd(amountDue)}</Text> trên máy POS rồi
+              bấm xác nhận bên dưới.
+            </Text>
+          </View>
+        )}
 
-          <AppButton
-            label="Hoàn tất thu tiền & Ghi Sổ quỹ"
-            variant="success"
-            icon={<CheckCircle2 size={16} color={colors.white} />}
-            onPress={handleConfirm}
-            fullWidth
-          />
+        {/* Công tắc Xuất hóa đơn đỏ VAT */}
+        <View style={styles.vatCard}>
+          <View style={styles.vatHeader}>
+            <View style={styles.headerLeft}>
+              <Text style={typography.smallBold}>Xuất hóa đơn đỏ VAT (Khách đoàn)</Text>
+              <Text style={typography.caption}>
+                Nhập tên doanh nghiệp và MST 10 hoặc 13 chữ số
+              </Text>
+            </View>
+            <Switch
+              value={issueVat}
+              onValueChange={setIssueVat}
+              trackColor={{ false: colors.lineStrong, true: colors.gold }}
+              thumbColor={colors.white}
+            />
+          </View>
+
+          {issueVat ? (
+            <View style={styles.vatFields}>
+              <TextInput
+                value={companyName}
+                onChangeText={setCompanyName}
+                placeholder="Tên công ty / Đơn vị nhận hóa đơn *"
+                placeholderTextColor={colors.inkFaint}
+                style={styles.input}
+              />
+              <TextInput
+                value={taxCode}
+                onChangeText={setTaxCode}
+                placeholder="Mã số thuế (vd: 0401987654 hoặc 0300465937-005) *"
+                placeholderTextColor={colors.inkFaint}
+                keyboardType="numbers-and-punctuation"
+                style={styles.input}
+              />
+            </View>
+          ) : null}
         </View>
-      </View>
-    </Modal>
+
+        {errorMsg ? (
+          <View style={styles.errorBox}>
+            <Text style={[typography.caption, { color: colors.stServingInk }]}>{errorMsg}</Text>
+          </View>
+        ) : null}
+      </ScrollView>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
   headerLeft: {
     flex: 1,
     gap: 2,

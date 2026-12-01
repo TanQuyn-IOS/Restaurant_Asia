@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import type { AuthSession, DatabaseSnapshot } from '@/types/database';
@@ -7,10 +8,14 @@ const SECURE_AUTH_KEY = 'acrms_auth_session_v1';
 const CACHE_SNAPSHOT_KEY = 'acrms_snapshot_cache_v1';
 const SERVER_URL_KEY = 'acrms_server_url_v1';
 
+const useWebStorageFallback = Platform.OS === 'web';
+
 export const storageService = {
   async loadAuthSession(): Promise<AuthSession | null> {
     try {
-      const raw = await SecureStore.getItemAsync(SECURE_AUTH_KEY);
+      const raw = useWebStorageFallback
+        ? await AsyncStorage.getItem(SECURE_AUTH_KEY)
+        : await SecureStore.getItemAsync(SECURE_AUTH_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as AuthSession;
       if (parsed?.token && parsed?.user?.ma_tai_khoan && parsed?.user?.role) {
@@ -27,6 +32,14 @@ export const storageService = {
 
   async saveAuthSession(session: AuthSession | null): Promise<void> {
     try {
+      if (useWebStorageFallback) {
+        if (session) {
+          await AsyncStorage.setItem(SECURE_AUTH_KEY, JSON.stringify(session));
+        } else {
+          await AsyncStorage.removeItem(SECURE_AUTH_KEY);
+        }
+        return;
+      }
       if (session) {
         await SecureStore.setItemAsync(SECURE_AUTH_KEY, JSON.stringify(session));
       } else {

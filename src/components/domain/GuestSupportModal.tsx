@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { BellRing, Droplets, ReceiptText, Sparkles, UserRound, X } from 'lucide-react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BellRing, Droplets, ReceiptText, Sparkles, UserRound } from 'lucide-react-native';
 import type { GuestRequestType } from '@/types/database';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface GuestSupportModalProps {
   visible: boolean;
@@ -62,90 +63,65 @@ export function GuestSupportModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
-              <Text style={typography.h2}>Gọi hỗ trợ tại bàn</Text>
-              <Text style={typography.caption}>{tableName} · Tín hiệu gửi thẳng đến Phục vụ</Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
+    <BottomSheetModal
+      visible={visible}
+      title="Gọi hỗ trợ tại bàn"
+      subtitle={`${tableName} · Tín hiệu gửi thẳng đến Phục vụ`}
+      closeAccessibilityLabel="Đóng hộp thoại hỗ trợ"
+      onClose={onClose}
+      footer={
+        <AppButton
+          label="Gửi yêu cầu ngay"
+          icon={<BellRing size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
+      <View style={styles.grid}>
+        {REQUEST_OPTIONS.map((opt) => {
+          const active = selected === opt.type;
+          return (
+            <Pressable
+              key={opt.type}
+              onPress={() => setSelected(opt.type)}
+              style={[styles.optionCard, active && styles.optionCardActive]}
+            >
+              <View style={[styles.iconWrap, active && styles.iconWrapActive]}>
+                {opt.renderIcon(active)}
+              </View>
+              <Text
+                style={[typography.smallBold, active && { color: colors.white }]}
+                numberOfLines={1}
+              >
+                {opt.label}
+              </Text>
+              <Text
+                style={[
+                  typography.caption,
+                  active && { color: colors.primarySoft },
+                ]}
+                numberOfLines={1}
+              >
+                {opt.subtitle}
+              </Text>
             </Pressable>
-          </View>
-
-          <View style={styles.grid}>
-            {REQUEST_OPTIONS.map((opt) => {
-              const active = selected === opt.type;
-              return (
-                <Pressable
-                  key={opt.type}
-                  onPress={() => setSelected(opt.type)}
-                  style={[styles.optionCard, active && styles.optionCardActive]}
-                >
-                  <View style={[styles.iconWrap, active && styles.iconWrapActive]}>
-                    {opt.renderIcon(active)}
-                  </View>
-                  <Text
-                    style={[typography.smallBold, active && { color: colors.white }]}
-                    numberOfLines={1}
-                  >
-                    {opt.label}
-                  </Text>
-                  <Text
-                    style={[
-                      typography.caption,
-                      active && { color: colors.primarySoft },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {opt.subtitle}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            placeholder="Ghi chú thêm (vd: xin 2 ly đá, thêm chén đũa...)"
-            placeholderTextColor={colors.inkFaint}
-            style={styles.input}
-          />
-
-          <AppButton
-            label="Gửi yêu cầu ngay"
-            icon={<BellRing size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
-        </View>
+          );
+        })}
       </View>
-    </Modal>
+
+      <TextInput
+        value={note}
+        onChangeText={setNote}
+        placeholder="Ghi chú thêm (vd: xin 2 ly đá, thêm chén đũa...)"
+        placeholderTextColor={colors.inkFaint}
+        style={styles.input}
+      />
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[4],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   grid: {
     gap: spacing[2],
   },
