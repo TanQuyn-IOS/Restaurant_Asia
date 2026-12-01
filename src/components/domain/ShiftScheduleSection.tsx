@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { CalendarClock, Clock, LogIn, LogOut, MapPin, Plus } from 'lucide-react-native';
+import { CalendarClock, Clock, LogIn, LogOut, MapPin, Plus, SlidersHorizontal } from 'lucide-react-native';
 import type { DatabaseSnapshot, PhanCongCa } from '@/types/database';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
@@ -16,6 +16,7 @@ interface ShiftScheduleSectionProps {
   canManageShifts: boolean;
   onCheckInOut: (maPhanCong: string) => void;
   onOpenAssignModal: () => void;
+  onOpenCatalogModal?: () => void;
 }
 
 const SHIFT_STATUS_META: Record<PhanCongCa['trang_thai_ca'], { label: string; tone: BadgeTone }> = {
@@ -32,6 +33,7 @@ export function ShiftScheduleSection({
   canManageShifts,
   onCheckInOut,
   onOpenAssignModal,
+  onOpenCatalogModal,
 }: ShiftScheduleSectionProps) {
   const [onlyMine, setOnlyMine] = useState(!canManageShifts);
   const [areaFilter, setAreaFilter] = useState<string>('ALL');
@@ -101,13 +103,25 @@ export function ShiftScheduleSection({
     <View style={styles.container}>
       {canManageShifts ? (
         <View style={styles.toolbar}>
-          <Text style={[typography.smallBold, { flex: 1 }]}>Quản lý & phân ca trực</Text>
+          {onOpenCatalogModal ? (
+            <AppButton
+              label="NV & Khung ca"
+              variant="secondary"
+              compact
+              icon={<SlidersHorizontal size={14} color={colors.ink} />}
+              onPress={onOpenCatalogModal}
+              style={{ flex: 1 }}
+            />
+          ) : (
+            <Text style={[typography.smallBold, { flex: 1 }]}>Quản lý & phân ca trực</Text>
+          )}
           <AppButton
             label="Phân ca mới"
             variant="primary"
             compact
             icon={<Plus size={15} color={colors.white} />}
             onPress={onOpenAssignModal}
+            style={onOpenCatalogModal ? { flex: 1 } : undefined}
           />
         </View>
       ) : null}

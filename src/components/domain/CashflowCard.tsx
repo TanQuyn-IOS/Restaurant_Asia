@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { ArrowDownLeft, ArrowUpRight, Landmark, TrendingUp, Wallet } from 'lucide-react-native';
+import { ArrowDownLeft, ArrowUpRight, Landmark, Plus, TrendingUp, Wallet } from 'lucide-react-native';
 import type { SoQuyDongTien } from '@/types/database';
 import {
   getCashflowTypeLabel,
@@ -9,6 +9,7 @@ import {
 } from '@/domain/ownerFinance';
 import { formatVnd } from '@/domain/businessRules';
 import { colors, radius, spacing, typography } from '@/theme/tokens';
+import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
 import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
@@ -17,9 +18,10 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 interface CashflowCardProps {
   summary: CashflowSummary;
   entries: SoQuyDongTien[];
+  onOpenManualCashflow?: () => void;
 }
 
-export function CashflowCard({ summary, entries }: CashflowCardProps) {
+export function CashflowCard({ summary, entries, onOpenManualCashflow }: CashflowCardProps) {
   const [flowFilter, setFlowFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [fundFilter, setFundFilter] = useState<'ALL' | SoQuyDongTien['hinh_thuc_quy']>('ALL');
 
@@ -184,7 +186,20 @@ export function CashflowCard({ summary, entries }: CashflowCardProps) {
 
       {/* Bút toán Sổ quỹ — khung lướt nội bộ kèm bộ lọc */}
       <AppCard style={styles.ledgerCard}>
-        <Text style={typography.h3}>Sổ cái bút toán dòng tiền ({entries.length})</Text>
+        <View style={styles.rowBetween}>
+          <Text style={[typography.h3, styles.flexText]}>
+            Sổ cái bút toán dòng tiền ({entries.length})
+          </Text>
+          {onOpenManualCashflow ? (
+            <AppButton
+              label="Ghi Thu/Chi"
+              variant="primary"
+              compact
+              icon={<Plus size={14} color={colors.white} />}
+              onPress={onOpenManualCashflow}
+            />
+          ) : null}
+        </View>
 
         {entries.length > 0 ? (
           <FilterSelectPanel

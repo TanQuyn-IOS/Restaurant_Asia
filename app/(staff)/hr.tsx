@@ -13,10 +13,12 @@ import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens
 import { SkeletonLoader } from '@/components/ui/SkeletonLoader';
 import { ShiftScheduleSection } from '@/components/domain/ShiftScheduleSection';
 import { LeaveThreeStateSection } from '@/components/domain/LeaveThreeStateSection';
+import { PayrollSection } from '@/components/domain/PayrollSection';
 import { AssignShiftModal } from '@/components/domain/AssignShiftModal';
 import { CreateLeaveModal } from '@/components/domain/CreateLeaveModal';
+import { ManageHrCatalogModal } from '@/components/domain/ManageHrCatalogModal';
 
-type HrTab = 'SHIFTS' | 'LEAVES';
+type HrTab = 'SHIFTS' | 'LEAVES' | 'PAYROLL';
 
 export default function HrScheduleScreen() {
   const snapshot = useMobileStore((s) => s.snapshot);
@@ -27,11 +29,15 @@ export default function HrScheduleScreen() {
   const toggleShiftCheckInOut = useMobileStore((s) => s.toggleShiftCheckInOut);
   const submitLeaveRequest = useMobileStore((s) => s.submitLeaveRequest);
   const approveOrRejectLeave = useMobileStore((s) => s.approveOrRejectLeave);
+  const upsertStaff = useMobileStore((s) => s.upsertStaff);
+  const upsertShiftDefinition = useMobileStore((s) => s.upsertShiftDefinition);
+  const settleMonthlyPayroll = useMobileStore((s) => s.settleMonthlyPayroll);
 
   const [activeTab, setActiveTab] = useState<HrTab>('SHIFTS');
   const [refreshing, setRefreshing] = useState(false);
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [catalogModalOpen, setCatalogModalOpen] = useState(false);
 
   const canManageHr =
     authUser?.role === 'HR' || authUser?.role === 'Manager' || authUser?.role === 'Owner';
@@ -91,7 +97,7 @@ export default function HrScheduleScreen() {
         </View>
       </View>
 
-      {/* Chuyển mục Lịch phân ca / Nghỉ phép 3 trạng thái */}
+      {/* Chuyển mục Lịch phân ca / Nghỉ phép / Bảng lương */}
       <View style={styles.segmentRow}>
         <Pressable
           onPress={() => setActiveTab('SHIFTS')}
@@ -101,10 +107,10 @@ export default function HrScheduleScreen() {
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.85}
-            style={[typography.smallBold, activeTab === 'SHIFTS' && { color: colors.white }]}
+            minimumFontScale={0.82}
+            style={[typography.captionBold, activeTab === 'SHIFTS' && { color: colors.white }]}
           >
-            Lịch ca & Chấm công
+            Lịch ca
           </Text>
         </Pressable>
         <Pressable
@@ -115,10 +121,24 @@ export default function HrScheduleScreen() {
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            minimumFontScale={0.85}
-            style={[typography.smallBold, activeTab === 'LEAVES' && { color: colors.white }]}
+            minimumFontScale={0.82}
+            style={[typography.captionBold, activeTab === 'LEAVES' && { color: colors.white }]}
           >
             Nghỉ phép ({snapshot.tbl_don_nghi_phep.length})
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setActiveTab('PAYROLL')}
+          style={[styles.segmentBtn, activeTab === 'PAYROLL' && styles.segmentBtnActive]}
+          accessibilityRole="button"
+        >
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.82}
+            style={[typography.captionBold, activeTab === 'PAYROLL' && { color: colors.white }]}
+          >
+            Bảng lương
           </Text>
         </Pressable>
       </View>
@@ -132,13 +152,22 @@ export default function HrScheduleScreen() {
           canManageShifts={canManageHr}
           onCheckInOut={toggleShiftCheckInOut}
           onOpenAssignModal={() => setAssignModalOpen(true)}
+          onOpenCatalogModal={canManageHr ? () => setCatalogModalOpen(true) : undefined}
         />
-      ) : (
+      ) : activeTab === 'LEAVES' ? (
         <LeaveThreeStateSection
           snapshot={snapshot}
           canApproveLeaves={canManageHr}
           onOpenCreateModal={() => setLeaveModalOpen(true)}
           onDecideLeave={approveOrRejectLeave}
+        />
+      ) : (
+        <PayrollSection
+          snapshot={snapshot}
+          role={authUser?.role}
+          currentStaffId={authUser?.ma_nhan_vien ?? null}
+          canViewAllStaff={canManageHr}
+          onSettlePayroll={settleMonthlyPayroll}
         />
       )}
 
@@ -156,6 +185,15 @@ export default function HrScheduleScreen() {
         canChooseAnyStaff={canManageHr}
         onClose={() => setLeaveModalOpen(false)}
         onConfirm={submitLeaveRequest}
+      />
+
+      <ManageHrCatalogModal
+        visible={catalogModalOpen}
+        snapshot={snapshot}
+        actorRole={authUser?.role}
+        onClose={() => setCatalogModalOpen(false)}
+        onUpsertStaff={upsertStaff}
+        onUpsertShiftDefinition={upsertShiftDefinition}
       />
     </ScrollView>
   );

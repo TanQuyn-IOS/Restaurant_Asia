@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react-native';
 import type { Ban, DatabaseSnapshot } from '@/types/database';
+import type { CancelReservationInput } from '@/domain/managementRules';
 import {
   canReleaseTableWithDeleteButton,
   formatVnd,
@@ -37,6 +38,10 @@ interface TableActionsModalProps {
   onDetachChild: (childId: string) => void;
   onCloseEmptyTable: (tableId: string) => void;
   onDeleteRelease: (tableId: string) => void;
+  onCancelReservation?: (
+    maPhieuDat: string,
+    payload: CancelReservationInput,
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 export function TableActionsModal({
@@ -53,10 +58,21 @@ export function TableActionsModal({
   onDetachChild,
   onCloseEmptyTable,
   onDeleteRelease,
+  onCancelReservation,
 }: TableActionsModalProps) {
-  const [subMode, setSubMode] = useState<'none' | 'transfer' | 'merge'>('none');
+  const [subMode, setSubMode] = useState<'none' | 'transfer' | 'merge' | 'cancelRes'>('none');
+  const [refundDeposit, setRefundDeposit] = useState(true);
+  const [refundFund, setRefundFund] = useState<'TienMat' | 'TaiKhoanNganHang'>('TienMat');
+  const [cancelingRes, setCancelingRes] = useState(false);
 
   if (!table) return null;
+
+  const activeReservation = snapshot.tbl_phieu_dat_ban.find(
+    (p) => p.ma_ban === table.ma_ban && p.trang_thai_dat === 'DaNhan',
+  );
+  const reservedCustomer = activeReservation
+    ? snapshot.tbl_khach_hang.find((k) => k.ma_khach_hang === activeReservation.ma_khach_hang)
+    : undefined;
 
   const masterId = table.ma_ban_chinh || table.ma_ban;
   const activeOrder = snapshot.tbl_don_goi_mon.find(
@@ -159,6 +175,24 @@ export function TableActionsModal({
 
         {canOperateFloor && table.trang_thai_ban === 'DaDat' ? (
           <>
+            {activeReservation ? (
+              <View style={styles.pickerBox}>
+                <Text style={typography.smallBold}>
+                  Phiếu đặt {activeReservation.ma_phieu_dat} ·{' '}
+                  {reservedCustomer?.ho_ten ?? activeReservation.ma_khach_hang}
+                </Text>
+                <Text style={typography.caption}>
+                  Giờ đến: {activeReservation.thoi_gian_den} · {activeReservation.so_nguoi} khách
+                  {Number(activeReservation.tien_dat_coc) > 0
+                    ? ` · Đã cọc ${formatVnd(activeReservation.tien_dat_coc)}`
+                    : ' · Không cọc'}
+                </Text>
+                {activeReservation.ghi_chu_tiec ? (
+                  <Text style={typography.caption}>Ghi chú: {activeReservation.ghi_chu_tiec}</Text>
+                ) : null}
+              </View>
+            ) : null}
+
             <AppButton
               label="Khách đã đến · Mở bàn phục vụ"
               variant="success"
@@ -169,16 +203,140 @@ export function TableActionsModal({
               }}
               fullWidth
             />
-            <AppButton
-              label="Hủy đặt trước (trả về Bàn trống)"
-              variant="secondary"
-              icon={<XCircle size={16} color={colors.stServing} />}
-              onPress={() => {
-                onDeleteRelease(table.ma_ban);
-                closeAndReset();
-              }}
-              fullWidth
-            />
+
+            {activeReservation && onCancelReservation ? (
+              <>
+                <AppButton
+                  label={
+                    subMode === 'cancelRes'
+                      ? 'Thu gọn tùy chọn hủy đặt bàn'
+                      : 'Hủy phiếu đặt bàn (chọn hoàn cọc)'
+                  }
+                  variant="secondary"
+                  icon={<XCircle size={16} color={colors.stServing} />}
+                  onPress={() =>
+                    setSubMode((m) => (m === 'cancelRes' ? 'none' : 'cancelRes'))
+                  }
+                  fullWidth
+                />
+
+                {subMode === 'cancelRes' ? (
+                  <View style={styles.pickerBox}>
+                    {Number(activeReservation.tien_dat_coc) > 0 ? (
+                      <>
+                        <Text style={typography.captionBold}>
+                          Xử lý tiền đặt cọc ({formatVnd(activeReservation.tien_dat_coc)}):
+                        </Text>
+                        <View style={styles.chipWrap}>
+                          <Pressable
+                            onPress={() => setRefundDeposit(true)}
+                            style={[
+                              styles.candChip,
+                              refundDeposit && {
+                                backgroundColor: colors.primary,
+                                borderColor: colors.primary,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                typography.captionBold,
+                                refundDeposit && { color: colors.white },
+                              ]}
+                            >
+                              Hoàn lại tiền cọc
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => setRefundDeposit(false)}
+                            style={[
+                              styles.candChip,
+                              !refundDeposit && {
+                                backgroundColor: colors.chrome,
+                                borderColor: colors.chrome,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                typography.captionBold,
+                                !refundDeposit && { color: colors.white },
+                              ]}
+                            >
+                              Không hoàn cọc
+                            </Text>
+                          </Pressable>
+                        </View>
+
+                        {refundDeposit ? (
+                          <View style={styles.chipWrap}>
+                            {(['TienMat', 'TaiKhoanNganHang'] as const).map((ch) => (
+                              <Pressable
+                                key={ch}
+                                onPress={() => setRefundFund(ch)}
+                                style={[
+                                  styles.candChip,
+                                  refundFund === ch && {
+                                    backgroundColor: colors.gold,
+                                    borderColor: colors.gold,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    typography.captionBold,
+                                    refundFund === ch && { color: colors.white },
+                                  ]}
+                                >
+                                  {ch === 'TienMat' ? 'Hoàn bằng Tiền mặt' : 'Hoàn qua Ngân hàng'}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </View>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Text style={typography.caption}>
+                        Phiếu đặt này không có tiền cọc. Xác nhận hủy sẽ trả bàn về trạng thái Trống.
+                      </Text>
+                    )}
+
+                    <AppButton
+                      label={
+                        Number(activeReservation.tien_dat_coc) > 0 && refundDeposit
+                          ? `Xác nhận hủy & hoàn ${formatVnd(activeReservation.tien_dat_coc)}`
+                          : 'Xác nhận hủy đặt bàn'
+                      }
+                      variant="danger"
+                      compact
+                      loading={cancelingRes}
+                      onPress={async () => {
+                        setCancelingRes(true);
+                        const res = await onCancelReservation(activeReservation.ma_phieu_dat, {
+                          refundDeposit:
+                            Number(activeReservation.tien_dat_coc) > 0 && refundDeposit,
+                          hinh_thuc_quy: refundFund,
+                        });
+                        setCancelingRes(false);
+                        if (res.ok) closeAndReset();
+                      }}
+                      fullWidth
+                    />
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <AppButton
+                label="Hủy đặt trước (trả về Bàn trống)"
+                variant="secondary"
+                icon={<XCircle size={16} color={colors.stServing} />}
+                onPress={() => {
+                  onDeleteRelease(table.ma_ban);
+                  closeAndReset();
+                }}
+                fullWidth
+              />
+            )}
           </>
         ) : null}
 
@@ -229,7 +387,7 @@ export function TableActionsModal({
               </View>
             ) : null}
 
-            {canOperateFloor && subMode !== 'none' ? (
+            {canOperateFloor && (subMode === 'transfer' || subMode === 'merge') ? (
               <View style={styles.pickerBox}>
                 <Text style={typography.captionBold}>
                   {subMode === 'transfer'
