@@ -1,0 +1,477 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import {
+  AlertTriangle,
+  Crown,
+  Lock,
+  PackagePlus,
+  ShieldAlert,
+  Unlock,
+  UserPlus,
+} from 'lucide-react-native';
+import {
+  calculateCashflowSummary,
+  enrichInventoryItems,
+} from '@/domain/ownerFinance';
+import { formatVnd, getRoleLabel } from '@/domain/businessRules';
+import { useMobileStore } from '@/store/useMobileStore';
+import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppCard } from '@/components/ui/AppCard';
+import { SkeletonLoader } from '@/components/ui/SkeletonLoader';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { CashflowCard } from '@/components/domain/CashflowCard';
+import { ImportStockModal } from '@/components/domain/ImportStockModal';
+import { CreateStaffAccountModal } from '@/components/domain/CreateStaffAccountModal';
+
+type OwnerTab = 'CASHFLOW' | 'INVENTORY' | 'ACCOUNTS';
+
+export default function OwnerExclusiveScreen() {
+  const router = useRouter();
+  const snapshot = useMobileStore((s) => s.snapshot);
+  const authUser = useMobileStore((s) => s.authUser);
+  const hasLoadedSnapshot = useMobileStore((s) => s.hasLoadedSnapshot);
+  const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
+  const fetchOwnerCashflowReport = useMobileStore((s) => s.fetchOwnerCashflowReport);
+  const createWarehouseImportOrder = useMobileStore((s) => s.createWarehouseImportOrder);
+  const createStaffAccount = useMobileStore((s) => s.createStaffAccount);
+  const toggleStaffAccountLock = useMobileStore((s) => s.toggleStaffAccountLock);
+
+  const isOwner = authUser?.role === 'Owner';
+
+  const [activeTab, setActiveTab] = useState<OwnerTab>('CASHFLOW');
+  const [refreshing, setRefreshing] = useState(false);
+  const [apiGuardMessage, setApiGuardMessage] = useState<string | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [selectedIngredientId, setSelectedIngredientId] = useState<string | null>(null);
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [togglingAccountId, setTogglingAccountId] = useState<string | null>(null);
+
+  // Tự động xác thực & tải báo cáo Sổ quỹ qua API /api/v1/owner/cashflow (FR-19)
+  useEffect(() => {
+    if (!authUser) return;
+    fetchOwnerCashflowReport().then((res) => {
+      if (!res.ok) {
+        setApiGuardMessage(`HTTP ${res.status || 403}: ${res.message}`);
+      } else {
+        setApiGuardMessage(null);
+      }
+    });
+  }, [authUser, fetchOwnerCashflowReport]);
+
+  const cashflowSummary = useMemo(
+    () => calculateCashflowSummary(snapshot.tbl_so_quy_dong_tien),
+    [snapshot.tbl_so_quy_dong_tien],
+  );
+  const inventoryItems = useMemo(() => enrichInventoryItems(snapshot), [snapshot]);
+  const lowStockCount = useMemo(
+    () => inventoryItems.filter((i) => i.isLowStock).length,
+    [inventoryItems],
+  );
+  const totalInventoryValue = useMemo(
+    () => inventoryItems.reduce((sum, i) => sum + i.stockValue, 0),
+    [inventoryItems],
+  );
+
+  const staffMap = useMemo(
+    () => new Map(snapshot.tbl_nhan_vien.map((nv) => [nv.ma_nhan_vien, nv])),
+    [snapshot.tbl_nhan_vien],
+  );
+  const roleMap = useMemo(
+    () => new Map(snapshot.tbl_vai_tro.map((r) => [r.ma_vai_tro, r])),
+    [snapshot.tbl_vai_tro],
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await refreshStateFromServer(true);
+    if (isOwner) {
+      await fetchOwnerCashflowReport();
+    }
+    setRefreshing(false);
+  };
+
+  // CHỐT CHẶN BẢO MẬT TUYỆT ĐỐI FR-19: Ẩn hoàn toàn tài chính/kho/tài khoản với Manager & mọi vai trò phi-Owner
+  if (!isOwner) {
+    return (
+      <View style={styles.blockedScreen}>
+        <AppCard accentColor={colors.stServing} style={styles.blockedCard}>
+          <View style={styles.inlineRow}>
+            <ShieldAlert size={24} color={colors.stServing} />
+            <Text style={typography.h2}>Chặn truy cập · HTTP 403</Text>
+          </View>
+          <StatusBadge
+            label={`Vai trò hiện tại: ${authUser ? getRoleLabel(authUser.role) : 'Chưa xác thực'}`}
+            tone="serving"
+          />
+          <Text style={typography.body}>
+            Theo quy định phân quyền FR-19, phân hệ Sổ quỹ Dòng tiền, Lãi/Lỗ, Giá vốn nhập kho và
+            Quản trị tài khoản nội bộ là ĐỘC QUYỀN của Chủ nhà hàng (Owner).
+          </Text>
+          {apiGuardMessage ? (
+            <View style={styles.guardResultBox}>
+              <Text style={[typography.captionBold, { color: colors.stServingInk }]}>
+                Phản hồi trực tiếp từ Backend /api/v1/owner/cashflow:
+              </Text>
+              <Text style={[typography.caption, { color: colors.stServingInk }]}>
+                {apiGuardMessage}
+              </Text>
+            </View>
+          ) : null}
+          <AppButton
+            label="Quay về Sơ đồ bàn"
+            variant="primary"
+            onPress={() => router.replace('/(staff)/floor')}
+            fullWidth
+          />
+        </AppCard>
+      </View>
+    );
+  }
+
+  const handleToggleLock = async (maTaiKhoan: string) => {
+    setTogglingAccountId(maTaiKhoan);
+    await toggleStaffAccountLock(maTaiKhoan);
+    setTogglingAccountId(null);
+  };
+
+  return (
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.container}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.header}>
+        <View style={styles.inlineRow}>
+          <Crown size={20} color={colors.gold} />
+          <Text style={typography.h1}>Điều hành Độc quyền Chủ</Text>
+        </View>
+        <Text style={[typography.caption, { color: colors.inkMuted }]}>
+          Sổ quỹ dòng tiền tách Tiền mặt/Ngân hàng, cảnh báo tồn kho tối thiểu & quản trị tài khoản
+          RBAC.
+        </Text>
+      </View>
+
+      {/* 3 phân mục quản trị Chủ nhà hàng */}
+      <View style={styles.segmentRow}>
+        <Pressable
+          onPress={() => setActiveTab('CASHFLOW')}
+          style={[styles.segmentBtn, activeTab === 'CASHFLOW' && styles.segmentBtnActive]}
+          accessibilityRole="button"
+        >
+          <Text style={[typography.captionBold, activeTab === 'CASHFLOW' && { color: colors.white }]}>
+            Sổ quỹ
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setActiveTab('INVENTORY')}
+          style={[styles.segmentBtn, activeTab === 'INVENTORY' && styles.segmentBtnActive]}
+          accessibilityRole="button"
+        >
+          <Text style={[typography.captionBold, activeTab === 'INVENTORY' && { color: colors.white }]}>
+            Kho ({lowStockCount > 0 ? `${lowStockCount} thấp` : inventoryItems.length})
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setActiveTab('ACCOUNTS')}
+          style={[styles.segmentBtn, activeTab === 'ACCOUNTS' && styles.segmentBtnActive]}
+          accessibilityRole="button"
+        >
+          <Text style={[typography.captionBold, activeTab === 'ACCOUNTS' && { color: colors.white }]}>
+            Tài khoản ({snapshot.tbl_tai_khoan.length})
+          </Text>
+        </Pressable>
+      </View>
+
+      {!hasLoadedSnapshot ? (
+        <SkeletonLoader lines={4} height={130} />
+      ) : activeTab === 'CASHFLOW' ? (
+        <CashflowCard summary={cashflowSummary} entries={snapshot.tbl_so_quy_dong_tien} />
+      ) : activeTab === 'INVENTORY' ? (
+        <View style={styles.sectionList}>
+          <AppCard warm style={styles.stockBanner}>
+            <View style={styles.rowBetween}>
+              <View style={styles.headerLeft}>
+                <Text style={typography.captionBold}>TỔNG GIÁ TRỊ TỒN KHO HIỆN TẠI</Text>
+                <Text style={[typography.metric, { color: colors.ink }]}>
+                  {formatVnd(totalInventoryValue)}
+                </Text>
+                <Text style={typography.caption}>
+                  {lowStockCount > 0
+                    ? `${lowStockCount} nguyên liệu dưới ngưỡng tối thiểu cần nhập gấp`
+                    : 'Tất cả nguyên liệu đang đạt ngưỡng tồn kho an toàn'}
+                </Text>
+              </View>
+              <AppButton
+                label="Nhập kho"
+                variant="primary"
+                compact
+                icon={<PackagePlus size={15} color={colors.white} />}
+                onPress={() => {
+                  setSelectedIngredientId(inventoryItems[0]?.ma_nguyen_lieu ?? null);
+                  setImportModalOpen(true);
+                }}
+              />
+            </View>
+          </AppCard>
+
+          {inventoryItems.map((nl) => (
+            <AppCard
+              key={nl.ma_nguyen_lieu}
+              accentColor={nl.isLowStock ? colors.stServing : colors.stEmpty}
+              style={styles.itemCard}
+            >
+              <View style={styles.rowBetween}>
+                <View style={styles.headerLeft}>
+                  <Text style={typography.h3}>{nl.ten_nguyen_lieu}</Text>
+                  <Text style={typography.caption}>
+                    {nl.ma_nguyen_lieu} · NCC: {nl.supplierName}
+                  </Text>
+                </View>
+                <StatusBadge
+                  label={nl.isLowStock ? 'Dưới ngưỡng' : 'An toàn'}
+                  tone={nl.isLowStock ? 'serving' : 'empty'}
+                />
+              </View>
+
+              <View style={styles.stockStats}>
+                <View style={styles.stockCol}>
+                  <Text style={typography.caption}>Tồn hiện tại</Text>
+                  <Text
+                    style={[
+                      typography.tabular,
+                      { color: nl.isLowStock ? colors.stServingInk : colors.ink },
+                    ]}
+                  >
+                    {nl.so_luong_ton_kho} {nl.don_vi_tinh}
+                  </Text>
+                </View>
+                <View style={styles.stockCol}>
+                  <Text style={typography.caption}>Ngưỡng tối thiểu</Text>
+                  <Text style={typography.tabular}>
+                    {nl.nguong_ton_toi_thieu} {nl.don_vi_tinh}
+                  </Text>
+                </View>
+                <View style={styles.stockCol}>
+                  <Text style={typography.caption}>Giá nhập BQ</Text>
+                  <Text style={typography.tabular}>{formatVnd(nl.don_gia_nhap_bq)}</Text>
+                </View>
+              </View>
+
+              {nl.isLowStock ? (
+                <View style={styles.lowRow}>
+                  <View style={styles.inlineRow}>
+                    <AlertTriangle size={14} color={colors.stServing} />
+                    <Text style={[typography.captionBold, { color: colors.stServingInk }]}>
+                      Cần bổ sung kho sớm
+                    </Text>
+                  </View>
+                  <AppButton
+                    label="Nhập thêm"
+                    variant="danger"
+                    compact
+                    onPress={() => {
+                      setSelectedIngredientId(nl.ma_nguyen_lieu);
+                      setImportModalOpen(true);
+                    }}
+                  />
+                </View>
+              ) : null}
+            </AppCard>
+          ))}
+        </View>
+      ) : (
+        <View style={styles.sectionList}>
+          <AppCard warm style={styles.stockBanner}>
+            <View style={styles.rowBetween}>
+              <View style={styles.headerLeft}>
+                <Text style={typography.h3}>Tài khoản nhân viên nội bộ</Text>
+                <Text style={typography.caption}>
+                  Cấp mới qua POST /api/v1/staff và khóa/mở khóa tức thì theo FR-26.
+                </Text>
+              </View>
+              <AppButton
+                label="Cấp mới"
+                variant="primary"
+                compact
+                icon={<UserPlus size={15} color={colors.white} />}
+                onPress={() => setStaffModalOpen(true)}
+              />
+            </View>
+          </AppCard>
+
+          {snapshot.tbl_tai_khoan.map((tk) => {
+            const nv = staffMap.get(tk.ma_nhan_vien);
+            const roleRow = roleMap.get(tk.ma_vai_tro);
+            const isSelf = authUser?.ma_tai_khoan === tk.ma_tai_khoan;
+
+            return (
+              <AppCard
+                key={tk.ma_tai_khoan}
+                accentColor={tk.trang_thai_khoa ? colors.stServing : colors.stEmpty}
+                style={styles.itemCard}
+              >
+                <View style={styles.rowBetween}>
+                  <View style={styles.headerLeft}>
+                    <Text style={typography.h3}>{nv?.ho_ten ?? tk.ten_dang_nhap}</Text>
+                    <Text style={typography.caption}>
+                      @{tk.ten_dang_nhap} · {roleRow ? getRoleLabel(roleRow.ten_vai_tro) : tk.ma_vai_tro}
+                    </Text>
+                    {nv ? (
+                      <Text style={typography.caption}>
+                        SĐT: {nv.so_dien_thoai} · Lương ca: {formatVnd(nv.luong_co_ban_ca)}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <StatusBadge
+                    label={tk.trang_thai_khoa ? 'Đã khóa' : 'Hoạt động'}
+                    tone={tk.trang_thai_khoa ? 'serving' : 'empty'}
+                  />
+                </View>
+
+                {isSelf ? (
+                  <Text style={[typography.caption, { color: colors.goldInk }]}>
+                    Tài khoản Chủ nhà hàng đang đăng nhập (không thể tự khóa).
+                  </Text>
+                ) : (
+                  <AppButton
+                    label={tk.trang_thai_khoa ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
+                    variant={tk.trang_thai_khoa ? 'success' : 'danger'}
+                    compact
+                    loading={togglingAccountId === tk.ma_tai_khoan}
+                    icon={
+                      tk.trang_thai_khoa ? (
+                        <Unlock size={15} color={colors.white} />
+                      ) : (
+                        <Lock size={15} color={colors.white} />
+                      )
+                    }
+                    onPress={() => handleToggleLock(tk.ma_tai_khoan)}
+                    fullWidth
+                  />
+                )}
+              </AppCard>
+            );
+          })}
+        </View>
+      )}
+
+      <ImportStockModal
+        visible={importModalOpen}
+        snapshot={snapshot}
+        preselectedIngredientId={selectedIngredientId}
+        onClose={() => setImportModalOpen(false)}
+        onConfirm={createWarehouseImportOrder}
+      />
+
+      <CreateStaffAccountModal
+        visible={staffModalOpen}
+        snapshot={snapshot}
+        onClose={() => setStaffModalOpen(false)}
+        onSubmit={createStaffAccount}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.canvas,
+  },
+  container: {
+    padding: spacing[4],
+    paddingBottom: spacing[10],
+    gap: spacing[3],
+  },
+  blockedScreen: {
+    flex: 1,
+    backgroundColor: colors.canvas,
+    padding: spacing[5],
+    justifyContent: 'center',
+  },
+  blockedCard: {
+    gap: spacing[3],
+  },
+  guardResultBox: {
+    backgroundColor: colors.stServingSoft,
+    borderWidth: 1,
+    borderColor: colors.stServing,
+    borderRadius: radius.md,
+    padding: spacing[3],
+    gap: 4,
+  },
+  header: {
+    gap: spacing[1],
+  },
+  headerLeft: {
+    flex: 1,
+    gap: 2,
+  },
+  inlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing[2],
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: spacing[2],
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: touchTarget.minHeight,
+    borderRadius: radius.lg,
+    backgroundColor: colors.paper,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing[2],
+  },
+  segmentBtnActive: {
+    backgroundColor: colors.chrome,
+    borderColor: colors.chrome,
+  },
+  sectionList: {
+    gap: spacing[3],
+  },
+  stockBanner: {
+    gap: spacing[2],
+  },
+  itemCard: {
+    gap: spacing[2],
+  },
+  stockStats: {
+    flexDirection: 'row',
+    gap: spacing[2],
+    backgroundColor: colors.sunken,
+    borderRadius: radius.md,
+    padding: spacing[3],
+  },
+  stockCol: {
+    flex: 1,
+    gap: 2,
+  },
+  lowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing[2],
+    paddingTop: spacing[1],
+  },
+});

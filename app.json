@@ -1,0 +1,50 @@
+{
+  "expo": {
+    "name": "AC-RMS Mobile",
+    "slug": "ac-rms-asian-restaurant-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "acrms",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#f7f5f0"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.acrms.asianrestaurant",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSCameraUsageDescription": "AC-RMS cần quyền truy cập Camera để quét mã QR cố định trên bàn ăn."
+      }
+    },
+    "android": {
+      "package": "com.acrms.asianrestaurant",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#a82f2b"
+      },
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Cho phép AC-RMS sử dụng Camera để quét mã QR tại bàn."
+        }
+      ],
+      "expo-asset",
+      "expo-splash-screen",
+      "expo-status-bar"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

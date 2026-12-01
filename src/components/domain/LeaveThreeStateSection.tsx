@@ -1,0 +1,242 @@
+import React, { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { CalendarOff, Check, Plus, UserCheck, X } from 'lucide-react-native';
+import type { DatabaseSnapshot, LeaveApprovalStatus, LeaveThreeState } from '@/types/database';
+import { classifyLeaveThreeState } from '@/domain/businessRules';
+import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
+import { AppButton } from '@/components/ui/AppButton';
+import { AppCard } from '@/components/ui/AppCard';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { StatusBadge, type BadgeTone } from '@/components/ui/StatusBadge';
+
+interface LeaveThreeStateSectionProps {
+  snapshot: DatabaseSnapshot;
+  canApproveLeaves: boolean;
+  onOpenCreateModal: () => void;
+  onDecideLeave: (maDonNghi: string, decision: 'DaDuyet' | 'TuChoi') => void;
+}
+
+const THREE_STATE_TABS: { id: LeaveThreeState; label: string }[] = [
+  { id: 'DaNghi', label: 'Đã nghỉ' },
+  { id: 'DangNghi', label: 'Đang nghỉ' },
+  { id: 'SapNghi', label: 'Sắp nghỉ' },
+];
+
+const APPROVAL_META: Record<LeaveApprovalStatus, { label: string; tone: BadgeTone }> = {
+  ChoDuyet: { label: 'Chờ duyệt', tone: 'booked' },
+  DaDuyet: { label: 'Đã duyệt', tone: 'empty' },
+  TuChoi: { label: 'Từ chối', tone: 'serving' },
+};
+
+export function LeaveThreeStateSection({
+  snapshot,
+  canApproveLeaves,
+  onOpenCreateModal,
+  onDecideLeave,
+}: LeaveThreeStateSectionProps) {
+  const [selectedState, setSelectedState] = useState<LeaveThreeState>('SapNghi');
+
+  const staffMap = useMemo(
+    () => new Map(snapshot.tbl_nhan_vien.map((nv) => [nv.ma_nhan_vien, nv])),
+    [snapshot.tbl_nhan_vien],
+  );
+  const shiftMap = useMemo(
+    () => new Map(snapshot.tbl_ca_lam_viec.map((c) => [c.ma_ca, c])),
+    [snapshot.tbl_ca_lam_viec],
+  );
+
+  const grouped = useMemo(() => {
+    const map: Record<LeaveThreeState, typeof snapshot.tbl_don_nghi_phep> = {
+      DaNghi: [],
+      DangNghi: [],
+      SapNghi: [],
+    };
+    for (const don of snapshot.tbl_don_nghi_phep) {
+      const bucket = don.trang_thai_nghi || classifyLeaveThreeState(don.ngay_nghi);
+      map[bucket].push(don);
+    }
+    return map;
+  }, [snapshot.tbl_don_nghi_phep]);
+
+  const activeLeaves = grouped[selectedState];
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.headerRow}>
+        <View style={styles.headerLeft}>
+          <Text style={typography.h3}>Nghỉ phép 3 trạng thái (FR-21)</Text>
+          <Text style={typography.caption}>
+            Tự động phân nhóm Đã – Đang – Sắp nghỉ và gán người trực thay ca khi duyệt.
+          </Text>
+        </View>
+        <AppButton
+          label="Tạo đơn"
+          variant="primary"
+          compact
+          icon={<Plus size={15} color={colors.white} />}
+          onPress={onOpenCreateModal}
+        />
+      </View>
+
+      {/* Bộ lọc 3 trạng thái */}
+      <View style={styles.stateRow}>
+        {THREE_STATE_TABS.map((tab) => {
+          const active = selectedState === tab.id;
+          const count = grouped[tab.id].length;
+          return (
+            <Pressable
+              key={tab.id}
+              onPress={() => setSelectedState(tab.id)}
+              style={[styles.stateChip, active && styles.stateChipActive]}
+              accessibilityRole="button"
+            >
+              <Text style={[typography.captionBold, active && { color: colors.white }]}>
+                {tab.label} ({count})
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {activeLeaves.length === 0 ? (
+        <EmptyState
+          icon={<CalendarOff size={24} color={colors.inkMuted} />}
+          title="Không có đơn nghỉ phép trong nhóm này"
+          description="Bấm 'Tạo đơn' để gửi đơn xin nghỉ kèm nhân viên đề xuất trực thay ca."
+          actionLabel="Tạo đơn xin nghỉ"
+          onAction={onOpenCreateModal}
+        />
+      ) : (
+        <View style={styles.list}>
+          {activeLeaves.map((don) => {
+            const nv = staffMap.get(don.ma_nhan_vien);
+            const cover = don.ma_nv_thay_ca ? staffMap.get(don.ma_nv_thay_ca) : undefined;
+            const ca = shiftMap.get(don.ma_ca_nghi);
+            const approval = APPROVAL_META[don.trang_thai_duyet];
+
+            return (
+              <AppCard
+                key={don.ma_don_nghi}
+                accentColor={
+                  don.trang_thai_duyet === 'DaDuyet'
+                    ? colors.stEmpty
+                    : don.trang_thai_duyet === 'TuChoi'
+                      ? colors.stServing
+                      : colors.stBooked
+                }
+                style={styles.card}
+              >
+                <View style={styles.cardHeader}>
+                  <View style={styles.headerLeft}>
+                    <Text style={typography.h3}>{nv?.ho_ten ?? don.ma_nhan_vien}</Text>
+                    <Text style={typography.caption}>
+                      {don.ma_don_nghi} · Ngày nghỉ {don.ngay_nghi} · {ca?.ten_ca ?? don.ma_ca_nghi}
+                    </Text>
+                  </View>
+                  <StatusBadge label={approval.label} tone={approval.tone} />
+                </View>
+
+                <Text style={typography.small}>{don.ly_do}</Text>
+
+                <View style={styles.coverBox}>
+                  <UserCheck size={15} color={cover ? colors.stEmpty : colors.stBooked} />
+                  <Text style={typography.caption}>
+                    Người trực thay ca:{' '}
+                    <Text style={typography.captionBold}>
+                      {cover ? cover.ho_ten : 'Chưa đề xuất nhân viên thay ca'}
+                    </Text>
+                  </Text>
+                </View>
+
+                {canApproveLeaves && don.trang_thai_duyet === 'ChoDuyet' ? (
+                  <View style={styles.decisionRow}>
+                    <AppButton
+                      label="Từ chối"
+                      variant="danger"
+                      compact
+                      icon={<X size={15} color={colors.white} />}
+                      onPress={() => onDecideLeave(don.ma_don_nghi, 'TuChoi')}
+                      style={styles.flexBtn}
+                    />
+                    <AppButton
+                      label="Phê duyệt & gán thay ca"
+                      variant="success"
+                      compact
+                      icon={<Check size={15} color={colors.white} />}
+                      onPress={() => onDecideLeave(don.ma_don_nghi, 'DaDuyet')}
+                      style={styles.flexBtn}
+                    />
+                  </View>
+                ) : null}
+              </AppCard>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    gap: spacing[3],
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing[2],
+  },
+  headerLeft: {
+    flex: 1,
+    gap: 2,
+  },
+  stateRow: {
+    flexDirection: 'row',
+    gap: spacing[2],
+  },
+  stateChip: {
+    flex: 1,
+    minHeight: touchTarget.compactHeight,
+    borderRadius: radius.lg,
+    backgroundColor: colors.paper,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing[2],
+  },
+  stateChipActive: {
+    backgroundColor: colors.chrome,
+    borderColor: colors.chrome,
+  },
+  list: {
+    gap: spacing[3],
+  },
+  card: {
+    gap: spacing[2],
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: spacing[2],
+  },
+  coverBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+    backgroundColor: colors.sunken,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
+  },
+  decisionRow: {
+    flexDirection: 'row',
+    gap: spacing[2],
+    paddingTop: spacing[1],
+  },
+  flexBtn: {
+    flex: 1,
+  },
+});
