@@ -169,6 +169,8 @@ export function createStaffAccountInSnapshot(
   const roleRow = snapshot.tbl_vai_tro.find((r) => r.ma_vai_tro === maVaiTro);
   if (!roleRow || roleRow.ten_vai_tro === 'GuestQR') {
     fieldErrors.ma_vai_tro = 'Vui lòng chọn vai trò RBAC hợp lệ.';
+  } else if (roleRow.ten_vai_tro === 'Owner') {
+    fieldErrors.ma_vai_tro = 'Không được phép tạo mới tài khoản Chủ nhà hàng (Owner).';
   }
 
   if (!Number.isFinite(luongCoBanCa) || luongCoBanCa <= 0 || luongCoBanCa > 50_000_000) {
