@@ -5,6 +5,7 @@ import {
   executeSchemaSqlIdempotently,
   isDuplicateIndexError,
   splitSqlStatements,
+  withMutationLock,
 } from './mysqlPool';
 
 describe('MySQL Schema Idempotent Execution', () => {
@@ -75,5 +76,24 @@ describe('MySQL Schema Idempotent Execution', () => {
 
     await expect(executeSchemaSqlIdempotently(runQuery, sampleSql)).rejects.toThrow('Permission denied');
     expect(executedStatements.at(-1)).toBe('SET FOREIGN_KEY_CHECKS = 1');
+  });
+
+  it('serializes concurrent async mutations cleanly via withMutationLock', async () => {
+    const order: string[] = [];
+    const p1 = withMutationLock(async () => {
+      order.push('start-1');
+      await new Promise((r) => setTimeout(r, 20));
+      order.push('end-1');
+      return 1;
+    });
+    const p2 = withMutationLock(async () => {
+      order.push('start-2');
+      order.push('end-2');
+      return 2;
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect([r1, r2]).toEqual([1, 2]);
+    expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
   });
 });

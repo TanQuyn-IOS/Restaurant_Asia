@@ -10,6 +10,20 @@ dotenv.config();
 let pool: Pool | null = null;
 let isMySqlConnected = false;
 let inMemorySnapshot: DatabaseSnapshot = structuredClone(INITIAL_DATABASE_SNAPSHOT);
+let mutationQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Tuần tự hóa mọi thao tác đọc-sửa-ghi snapshot để tránh 2 request song song
+ * ghi đè state trong RAM hoặc chồng chéo transaction DELETE/INSERT trên MySQL.
+ */
+export function withMutationLock<T>(task: () => Promise<T> | T): Promise<T> {
+  const next = mutationQueue.then(() => task());
+  mutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 const TABLE_NAMES: (keyof DatabaseSnapshot)[] = [
   'tbl_khu_vuc',
@@ -220,42 +234,59 @@ export async function loadSnapshotFromMySql(): Promise<DatabaseSnapshot | null> 
   }
 }
 
-export async function persistSnapshotToMySql(newSnapshot: DatabaseSnapshot): Promise<void> {
-  inMemorySnapshot = structuredClone(newSnapshot);
-  if (!pool || !isMySqlConnected) return;
+let persistQueue: Promise<void> = Promise.resolve();
 
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+export function persistSnapshotToMySql(newSnapshot: DatabaseSnapshot): Promise<void> {
+  const cloned = structuredClone(newSnapshot);
+  const previousSnapshot = inMemorySnapshot;
+  inMemorySnapshot = cloned;
 
-    for (const table of TABLE_NAMES) {
-      const rows = newSnapshot[table] as unknown as Record<string, unknown>[];
-      await conn.query(`DELETE FROM ${table}`);
-      if (rows && rows.length > 0) {
-        const columns = Object.keys(rows[0]);
-        const colList = columns.map((c) => `\`${c}\``).join(', ');
-        const values = rows.map((row) =>
-          columns.map((col) => {
-            const val = row[col];
-            if (typeof val === 'boolean') return val ? 1 : 0;
-            return val ?? null;
-          }),
-        );
-        await conn.query(`INSERT INTO ${table} (${colList}) VALUES ?`, [values]);
-      }
-    }
-
-    await conn.query('SET FOREIGN_KEY_CHECKS = 1');
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    logJson('ERROR', 'Failed to sync snapshot to MySQL transactionally', {
-      error: err instanceof Error ? err.message : String(err),
-    });
-  } finally {
-    conn.release();
+  if (!pool || !isMySqlConnected) {
+    return Promise.resolve();
   }
+
+  const runPersist = async () => {
+    if (!pool || !isMySqlConnected) return;
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+
+      for (const table of TABLE_NAMES) {
+        const rows = cloned[table] as unknown as Record<string, unknown>[];
+        await conn.query(`DELETE FROM ${table}`);
+        if (rows && rows.length > 0) {
+          const columns = Object.keys(rows[0]);
+          const colList = columns.map((c) => `\`${c}\``).join(', ');
+          const values = rows.map((row) =>
+            columns.map((col) => {
+              const val = row[col];
+              if (typeof val === 'boolean') return val ? 1 : 0;
+              return val ?? null;
+            }),
+          );
+          await conn.query(`INSERT INTO ${table} (${colList}) VALUES ?`, [values]);
+        }
+      }
+
+      await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      if (inMemorySnapshot === cloned) {
+        inMemorySnapshot = previousSnapshot;
+      }
+      logJson('ERROR', 'Failed to sync snapshot to MySQL transactionally; rolled back RAM snapshot', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      conn.release();
+    }
+  };
+
+  const queued = persistQueue.then(runPersist, runPersist);
+  persistQueue = queued;
+  return queued;
 }
 
 export function getCurrentSnapshot(): DatabaseSnapshot {

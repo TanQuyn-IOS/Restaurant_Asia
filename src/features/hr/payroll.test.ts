@@ -86,6 +86,18 @@ describe('HR shift & payroll pure helpers (MOD-07)', () => {
     expect(tnAfter.leaveDays).toBe(tnBefore.leaveDays + 1);
     expect(tnAfter.leaveDeduction).toBe(tnBefore.leaveDeduction + 300000);
     expect(tnAfter.netPay).toBe(tnBefore.netPay - 300000);
+
+    // Once BL-202611-TN01 is settled (ngay_chi_tra set), NP-03 must NOT be double-deducted
+    const blTn = cloned.tbl_bang_luong.find((b) => b.ma_bang_luong === 'BL-202611-TN01')!;
+    blTn.so_ngay_da_nghi = tnAfter.leaveDays;
+    blTn.tong_luong_thuc_linh = tnAfter.netPay;
+    blTn.ngay_chi_tra = '2026-11-24 18:00:00';
+
+    const afterSettled = calculatePayrollSummary(cloned, '2026-11', '2026-11-24');
+    const tnSettled = afterSettled.rows.find((r) => r.maNhanVien === 'NV-TN01')!;
+    expect(tnSettled.leaveDays).toBe(tnAfter.leaveDays);
+    expect(tnSettled.leaveDeduction).toBe(tnAfter.leaveDeduction);
+    expect(tnSettled.netPay).toBe(tnAfter.netPay);
   });
 
   it('produces valid UTF-8 BOM CSV with proper RFC 4180 escaping', () => {

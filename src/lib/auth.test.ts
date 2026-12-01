@@ -42,7 +42,7 @@ describe('Staff Authentication & RBAC (FR-26)', () => {
     }
   });
 
-  it('blocks login when account is locked (trang_thai_khoa = true)', () => {
+  it('blocks login when account is locked (trang_thai_khoa = true) or staff is DaNghiViec', () => {
     const snap = structuredClone(INITIAL_DATABASE_SNAPSHOT);
     const cashier = snap.tbl_tai_khoan.find((t) => t.ten_dang_nhap === 'cashier.anh');
     if (cashier) cashier.trang_thai_khoa = true;
@@ -51,6 +51,19 @@ describe('Staff Authentication & RBAC (FR-26)', () => {
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.code).toBe('ACCOUNT_LOCKED');
+    }
+
+    const snapResigned = structuredClone(INITIAL_DATABASE_SNAPSHOT);
+    const waiterStaff = snapResigned.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien === 'NV-PV01');
+    if (waiterStaff) waiterStaff.trang_thai_lam_viec = 'DaNghiViec';
+    const resignedRes = authenticateStaffFromSnapshot(
+      snapResigned,
+      'waiter.thien',
+      DEFAULT_DEMO_PASSWORD,
+    );
+    expect(resignedRes.ok).toBe(false);
+    if (!resignedRes.ok) {
+      expect(resignedRes.code).toBe('ACCOUNT_LOCKED');
     }
   });
 

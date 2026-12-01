@@ -140,14 +140,25 @@ const ROLE_TO_POSITION: Record<Exclude<RoleCode, 'GuestQR'>, NhanVien['chuc_vu']
   HR: 'HR',
 };
 
+const POSITION_TO_ROLE: Record<NhanVien['chuc_vu'], Exclude<RoleCode, 'GuestQR'>> = {
+  ChuNhaHang: 'Owner',
+  QuanLy: 'Manager',
+  PhucVu: 'Waitstaff',
+  Bep: 'Kitchen',
+  ThuNgan: 'Cashier',
+  HR: 'HR',
+};
+
+const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 let idSeq = 0;
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
+/** Ghi dấu thời gian chuẩn giờ Việt Nam (UTC+7) khớp dữ liệu mẫu & tránh lùi ngày lúc 00:00–06:59 sáng. */
 function toSqlNow(date = new Date()): string {
-  return date.toISOString().slice(0, 19).replace('T', ' ');
+  return new Date(date.getTime() + VIETNAM_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 function makeShortId(prefix: string, existingIds: string[], maxLength = 20): string {
@@ -230,13 +241,19 @@ function appendLedgerEntry(
   const isInflow = entry.loai_thu_chi === 'ThuHoaDon' || entry.loai_thu_chi === 'ThuTienCoc';
   const prevBalance = getLatestLedgerBalance(next.tbl_so_quy_dong_tien);
   const nextBalance = prevBalance + (isInflow ? amount : -amount);
+  const maxExistingTs = next.tbl_so_quy_dong_tien.reduce(
+    (max, item) => (item.ngay_ghi_so > max ? item.ngay_ghi_so : max),
+    '',
+  );
+  const rawNow = toSqlNow();
+  const safeNgayGhiSo = maxExistingTs && rawNow < maxExistingTs ? maxExistingTs : rawNow;
   const row: SoQuyDongTien = {
     ma_giao_dich_quy: makeShortId(
       'SQ',
       next.tbl_so_quy_dong_tien.map((s) => s.ma_giao_dich_quy),
       35,
     ),
-    ngay_ghi_so: toSqlNow(),
+    ngay_ghi_so: safeNgayGhiSo,
     loai_thu_chi: entry.loai_thu_chi,
     so_tien: amount,
     hinh_thuc_quy: entry.hinh_thuc_quy,
@@ -413,6 +430,18 @@ export function updateAreaInSnapshot(
       statusCode: 409,
       code: 'DUPLICATE_AREA_NAME',
       message: `Tên khu vực "${tenKhuVuc}" đã được sử dụng.`,
+    };
+  }
+
+  if (
+    trangThai === 'BaoTri' &&
+    next.tbl_ban.some((b) => b.ma_khu_vuc === maKhuVuc && b.trang_thai_ban !== 'Trong')
+  ) {
+    return {
+      ok: false,
+      statusCode: 409,
+      code: 'AREA_HAS_ACTIVE_TABLES',
+      message: 'Không thể chuyển khu vực sang Bảo trì khi vẫn còn bàn đang phục vụ hoặc đặt trước.',
     };
   }
 
@@ -645,6 +674,31 @@ export function updateTableInSnapshot(
       code: 'AREA_NOT_FOUND',
       message: 'Khu vực được chọn không tồn tại.',
     };
+  }
+
+  const isMergedOrParent =
+    Boolean(target.ma_ban_chinh) || next.tbl_ban.some((b) => b.ma_ban_chinh === maBan);
+  if ((target.trang_thai_ban !== 'Trong' || isMergedOrParent) && maKhuVuc !== target.ma_khu_vuc) {
+    return {
+      ok: false,
+      statusCode: 409,
+      code: 'TABLE_IN_USE',
+      message: 'Không thể chuyển khu vực khi bàn đang có khách, đã đặt trước hoặc đang ghép bàn.',
+    };
+  }
+
+  if (target.trang_thai_ban === 'DaDat') {
+    const activeRes = next.tbl_phieu_dat_ban.find(
+      (p) => p.ma_ban === maBan && p.trang_thai_dat === 'DaNhan',
+    );
+    if (activeRes && soGhe < activeRes.so_nguoi) {
+      return {
+        ok: false,
+        statusCode: 409,
+        code: 'SEATS_BELOW_RESERVATION',
+        message: `Bàn đang có phiếu đặt ${activeRes.so_nguoi} khách, không thể giảm xuống ${soGhe} ghế.`,
+      };
+    }
   }
 
   target.ten_ban = tenBan;
@@ -919,6 +973,27 @@ export function upsertStaffInSnapshot(
         message: 'Không được phép gán mới hoặc hạ chức vụ Chủ nhà hàng.',
       };
     }
+    if (existing.chuc_vu === 'ChuNhaHang' && trangThai === 'DaNghiViec') {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'OWNER_STATUS_FORBIDDEN',
+        message: 'Không thể chuyển trạng thái Chủ nhà hàng sang Đã nghỉ việc.',
+      };
+    }
+
+    const linkedAccount = next.tbl_tai_khoan.find(
+      (tk) => tk.ma_nhan_vien === existing.ma_nhan_vien,
+    );
+    if (existing.chuc_vu !== chucVu && linkedAccount && actor.role !== 'Owner') {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'ACCOUNT_ROLE_OWNER_ONLY',
+        message:
+          'Nhân sự này đã có tài khoản đăng nhập. Chỉ Chủ nhà hàng được phép thay đổi chức vụ/vai trò RBAC.',
+      };
+    }
 
     if (
       next.tbl_nhan_vien.some(
@@ -952,6 +1027,17 @@ export function upsertStaffInSnapshot(
     existing.chuc_vu = chucVu;
     existing.luong_co_ban_ca = luongCa;
     existing.trang_thai_lam_viec = trangThai;
+
+    if (linkedAccount) {
+      const mappedRoleCode = POSITION_TO_ROLE[chucVu];
+      const mappedRoleRow = next.tbl_vai_tro.find((r) => r.ten_vai_tro === mappedRoleCode);
+      if (mappedRoleRow && actor.role === 'Owner') {
+        linkedAccount.ma_vai_tro = mappedRoleRow.ma_vai_tro;
+      }
+      if (trangThai === 'DaNghiViec') {
+        linkedAccount.trang_thai_khoa = true;
+      }
+    }
 
     return {
       ok: true,
@@ -1155,6 +1241,7 @@ export function settleMonthlyPayrollInSnapshot(
   snapshot: DatabaseSnapshot,
   actor: AuthUser,
   input: SettlePayrollInput,
+  referenceDate?: string,
 ): RestOpResult<{ thang_nam: string; settledCount: number; totalDisbursed: number }> {
   const denied = requireRoleGuard(
     actor,
@@ -1181,7 +1268,8 @@ export function settleMonthlyPayrollInSnapshot(
   const shiftMap = new Map(next.tbl_ca_lam_viec.map((c) => [c.ma_ca, c]));
   const rateOf = (maCa: string) => shiftMap.get(maCa)?.he_so_luong_ca ?? 1;
   const nowSql = toSqlNow();
-  const todayIso = nowSql.slice(0, 10);
+  const todayIso =
+    referenceDate && isValidIsoDate(referenceDate) ? referenceDate.trim() : nowSql.slice(0, 10);
 
   const activeStaff = next.tbl_nhan_vien.filter((nv) => nv.trang_thai_lam_viec !== 'DaNghiViec');
   let settledCount = 0;

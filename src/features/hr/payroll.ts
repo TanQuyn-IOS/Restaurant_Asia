@@ -231,23 +231,54 @@ export function calculatePayrollSummary(
       );
 
       if (bl) {
+        const customShifts =
+          bl.tong_so_ca > bl.so_ca_sang + bl.so_ca_chieu + bl.so_ca_toi
+            ? snapshot.tbl_phan_cong_ca.filter(
+                (pc) =>
+                  pc.ma_nhan_vien === nv.ma_nhan_vien &&
+                  pc.ngay_lam_viec.startsWith(periodMonth) &&
+                  pc.trang_thai_ca !== 'VangCoPhep' &&
+                  pc.trang_thai_ca !== 'VangKhongPhep' &&
+                  pc.ma_ca !== 'CA-SANG' &&
+                  pc.ma_ca !== 'CA-CHIEU' &&
+                  pc.ma_ca !== 'CA-TOI',
+              )
+            : [];
+        const customHours = customShifts.reduce((sum, s) => sum + hoursOf(s.ma_ca), 0);
         const exactHours = Number(
           (
             bl.so_ca_sang * sangHours +
             bl.so_ca_chieu * chieuHours +
-            bl.so_ca_toi * toiHours
+            bl.so_ca_toi * toiHours +
+            customHours
           ).toFixed(1),
         );
-        // Đơn đã nghỉ (DaNghi) đã được tính vào bl.so_ngay_da_nghi; các đơn Đang/Sắp nghỉ mới duyệt cộng thêm đồng bộ tức thì.
-        const newlySyncedLeaves = approvedLeaves.filter(
-          (d) => classifyLeaveThreeState(d.ngay_nghi, referenceDate) !== 'DaNghi',
-        );
-        const baseDeduction = bl.so_ngay_da_nghi * nv.luong_co_ban_ca;
+
+        const isSettled = Boolean(bl.ngay_chi_tra);
+        const leavesInBase = isSettled
+          ? approvedLeaves.slice(0, bl.so_ngay_da_nghi)
+          : approvedLeaves
+              .filter((d) => classifyLeaveThreeState(d.ngay_nghi, referenceDate) === 'DaNghi')
+              .slice(0, bl.so_ngay_da_nghi);
+        const unaccountedBaseCount = Math.max(0, bl.so_ngay_da_nghi - leavesInBase.length);
+        const baseDeduction =
+          leavesInBase.reduce(
+            (sum, d) => sum + Math.round(nv.luong_co_ban_ca * rateOf(d.ma_ca_nghi)),
+            0,
+          ) +
+          unaccountedBaseCount * nv.luong_co_ban_ca;
+
+        // Chỉ cộng thêm đơn Đang/Sắp nghỉ khi phiếu lương còn ở trạng thái bản nháp (chưa chi trả).
+        const newlySyncedLeaves = isSettled
+          ? []
+          : approvedLeaves.filter(
+              (d) => classifyLeaveThreeState(d.ngay_nghi, referenceDate) !== 'DaNghi',
+            );
         const extraDeduction = newlySyncedLeaves.reduce(
           (sum, d) => sum + Math.round(nv.luong_co_ban_ca * rateOf(d.ma_ca_nghi)),
           0,
         );
-        const grossPay = bl.tong_luong_thuc_linh + baseDeduction;
+        const grossPay = Number(bl.tong_luong_thuc_linh) + baseDeduction;
         const leaveDeduction = baseDeduction + extraDeduction;
         const netPay = Math.max(0, grossPay - leaveDeduction);
 
