@@ -11,16 +11,12 @@ interface SupplierBalanceCardProps {
   suppliers: NhaCungCap[];
   totalSupplierDebt: number;
   latestReceiptBySupplier: Map<string, { ma: string; ngay: string }>;
-  canPay?: boolean;
-  onOpenPayDebt?: () => void;
 }
 
 export function SupplierBalanceCard({
   suppliers,
   totalSupplierDebt,
   latestReceiptBySupplier,
-  canPay = false,
-  onOpenPayDebt,
 }: SupplierBalanceCardProps) {
   return (
     <Card className="flex flex-col xl:col-span-4">
@@ -33,13 +29,13 @@ export function SupplierBalanceCard({
             <Wallet size={20} />
           </span>
           <div className="min-w-0">
-            <p className="eyebrow">Công nợ nhà cung cấp</p>
+            <p className="t-label">Công nợ nhà cung cấp</p>
             <p className="t-metric-sm mt-1 text-ink">{formatVnd(totalSupplierDebt)}</p>
           </div>
         </div>
 
         <p className="text-xs text-ink-muted">
-          Dư nợ hiện tại phát sinh từ các phiếu nhập nguyên liệu chưa thanh toán đủ.
+          Dư nợ từ các phiếu nhập chưa thanh toán đủ.
         </p>
 
         <ul className="divide-y divide-line border-y border-line">
@@ -80,18 +76,16 @@ export function SupplierBalanceCard({
 
         <div className="space-y-2">
           <Button
-            variant="primary"
+            variant="secondary"
             block
-            disabled={totalSupplierDebt <= 0 || !canPay || !onOpenPayDebt}
-            onClick={onOpenPayDebt}
+            disabled
             icon={<CreditCard size={15} />}
+            aria-describedby="pay-debt-disabled-note"
           >
             Ghi nhận thanh toán công nợ
           </Button>
-          <p className="text-xs text-ink-muted">
-            {totalSupplierDebt > 0
-              ? 'Tất toán một phần hoặc toàn bộ công nợ NCC — tự động ghi chi vào Sổ quỹ Chủ.'
-              : 'Toàn bộ nhà cung cấp hiện không còn dư nợ.'}
+          <p id="pay-debt-disabled-note" className="text-xs text-ink-muted">
+            Thanh toán công nợ riêng chưa mở. Ghi nhận số tiền trả ngay khi lập phiếu nhập.
           </p>
         </div>
       </CardBody>
@@ -99,7 +93,7 @@ export function SupplierBalanceCard({
       <CardFooter className="text-xs text-ink-muted">
         <span className="inline-flex items-center gap-2">
           <ShieldCheck size={14} aria-hidden className="text-st-empty-ink" />
-          Tự động cập nhật từ phiếu nhập hàng (UC-12)
+          Cập nhật tự động theo phiếu nhập
         </span>
       </CardFooter>
     </Card>

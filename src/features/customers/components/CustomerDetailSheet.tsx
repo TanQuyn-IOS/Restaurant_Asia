@@ -1,18 +1,7 @@
-import {
-  Building2,
-  CalendarCheck,
-  Crown,
-  FileText,
-  Mail,
-  MapPin,
-  Pencil,
-  Phone,
-  Receipt,
-} from 'lucide-react';
+import { Building2, CalendarCheck, Crown, FileText, Mail, MapPin, Phone, Receipt } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { formatClock, formatDateVi, formatNumber, formatVnd } from '@/lib/format';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
 import { Avatar } from '@/components/ui/Misc';
 import { Sheet } from '@/components/ui/Overlay';
 import { CustomerGroupBadge } from '@/components/domain/badges';
@@ -26,18 +15,11 @@ import type { EnrichedCustomerRow } from '../useCustomersData';
 
 interface CustomerDetailSheetProps {
   record: EnrichedCustomerRow | null;
-  canEdit?: boolean;
-  onEdit?: (record: EnrichedCustomerRow) => void;
   onClose: () => void;
 }
 
 /** Ngăn kéo bên phải hiển thị hồ sơ chi tiết khách hàng, quy tắc chiết khấu, VAT đoàn và lịch sử dùng bữa/đặt bàn. */
-export function CustomerDetailSheet({
-  record,
-  canEdit = false,
-  onEdit,
-  onClose,
-}: CustomerDetailSheetProps) {
+export function CustomerDetailSheet({ record, onClose }: CustomerDetailSheetProps) {
   if (!record) return null;
 
   const { customer, corporate, reservations, orders, totalDeposit } = record;
@@ -49,7 +31,7 @@ export function CustomerDetailSheet({
       onClose={onClose}
       side="right"
       width="lg"
-      eyebrow={`Hồ sơ khách hàng · ${customer.ma_khach_hang}`}
+      eyebrow={customer.ma_khach_hang}
       title={customer.ho_ten}
       description={`Tham gia từ ${formatDateVi(customer.ngay_tao)}`}
       icon={<Avatar name={customer.ho_ten} size="md" />}
@@ -73,19 +55,6 @@ export function CustomerDetailSheet({
               {formatNumber(customer.diem_tich_luy)} điểm
             </span>
           </div>
-
-          {canEdit && onEdit && (
-            <div className="mt-3 flex justify-end">
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<Pencil size={13} />}
-                onClick={() => onEdit(record)}
-              >
-                Chỉnh sửa hồ sơ
-              </Button>
-            </div>
-          )}
 
           <dl className="mt-3 grid grid-cols-1 gap-2 border-t border-line pt-3 text-xs sm:grid-cols-2">
             <div className="flex items-center gap-2 text-ink-soft">
@@ -160,7 +129,7 @@ export function CustomerDetailSheet({
             {corporate ? (
               <div className="space-y-2.5 rounded-lg border border-line bg-paper p-4 text-xs">
                 <div>
-                  <p className="eyebrow">Tên công ty / đơn vị</p>
+                  <p className="t-label">Tên công ty / đơn vị</p>
                   <p className="mt-1 text-sm font-medium text-ink">
                     {corporate.ten_cong_ty || customer.ho_ten}
                   </p>
@@ -168,11 +137,11 @@ export function CustomerDetailSheet({
 
                 <div className="grid grid-cols-1 gap-3 border-t border-line pt-2.5 sm:grid-cols-2">
                   <div>
-                    <p className="eyebrow">Người đại diện</p>
+                    <p className="t-label">Người đại diện</p>
                     <p className="mt-0.5 text-sm text-ink">{corporate.nguoi_dai_dien}</p>
                   </div>
                   <div>
-                    <p className="eyebrow">Mã số thuế (MST)</p>
+                    <p className="t-label">Mã số thuế (MST)</p>
                     <p className="num mt-0.5 text-sm font-medium text-ink">
                       {corporate.ma_so_thue || '—'}
                     </p>
@@ -198,7 +167,7 @@ export function CustomerDetailSheet({
               </div>
             ) : (
               <p className="rounded-lg border border-line bg-paper-warm p-3 text-xs text-ink-muted">
-                Khách đoàn này chưa bổ sung chi tiết pháp nhân trong bảng `tbl_khach_doan`.
+                Chưa cập nhật thông tin pháp nhân VAT cho khách đoàn này.
               </p>
             )}
           </section>

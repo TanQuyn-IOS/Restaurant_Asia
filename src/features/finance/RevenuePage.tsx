@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Activity, CreditCard, PieChart as PieIcon, ShieldCheck, TrendingUp, Users } from 'lucide-react';
+import { Activity, CreditCard, PieChart as PieIcon, TrendingUp, Users } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { cn } from '@/lib/cn';
-import { getCurrentMonthIso, getTodayIso } from '@/lib/clock';
-import { formatDateVi, formatVnd, formatVndCompact } from '@/lib/format';
+import { formatVnd, formatVndCompact } from '@/lib/format';
 import { CUISINE_META } from '@/lib/labels';
 import { useRestaurantStore, verifyRbacPermission } from '@/store/useRestaurantStore';
 import { Card, CardBody, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
@@ -38,16 +37,14 @@ export function RevenuePage() {
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const snapshot = useRestaurantStore((s) => s.snapshot);
 
-  const todayIso = getTodayIso();
-  const currentMonth = getCurrentMonthIso();
   const [scope, setScope] = useState<'month' | 'today'>('month');
   const [zoneFilter, setZoneFilter] = useState<string>('ALL');
 
   const accessCheck = verifyRbacPermission(currentRole, 'VIEW_CASHFLOW');
 
   const analytics = useMemo(
-    () => calculateRevenueAnalytics(snapshot, zoneFilter, scope, todayIso),
-    [snapshot, zoneFilter, scope, todayIso],
+    () => calculateRevenueAnalytics(snapshot, zoneFilter, scope),
+    [snapshot, zoneFilter, scope],
   );
 
   if (!accessCheck.allowed) {
@@ -60,9 +57,8 @@ export function RevenuePage() {
   return (
     <PageBody>
       <PageHeader
-        eyebrow="CHỦ NHÀ HÀNG · MOD-08"
-        title="Phân tích doanh thu"
-        description="Nắm bắt cơ cấu doanh thu theo 4 nhóm khách hàng và hiệu quả bán chạy của từng món ẩm thực Châu Á."
+        title="Doanh thu"
+        description="Cơ cấu doanh thu theo 4 nhóm khách và các món bán chạy."
       />
 
       {/* 4 KPI Cards (mockup 09) */}
@@ -120,8 +116,8 @@ export function RevenuePage() {
                 onChange={(e) => setScope(e.target.value as 'month' | 'today')}
                 className="h-9 w-36 text-xs"
               >
-                <option value="month">Tháng {currentMonth.slice(5)}/{currentMonth.slice(0, 4)}</option>
-                <option value="today">Hôm nay ({formatDateVi(todayIso)})</option>
+                <option value="month">Tháng 11/2026</option>
+                <option value="today">Phiên 24/11</option>
               </Select>
             }
           />
@@ -216,7 +212,7 @@ export function RevenuePage() {
           <CardFooter className="text-xs text-ink-muted">
             <span className="inline-flex items-center gap-2">
               <span aria-hidden className="size-2 rounded-full bg-st-empty" />
-              Đồng bộ trực tiếp từ bếp KDS & hóa đơn (FR-15)
+              Chỉ tính món bếp đã hoàn thành
             </span>
             <span className="num font-medium text-st-empty-ink">4 nhóm khách</span>
           </CardFooter>
@@ -288,21 +284,12 @@ export function RevenuePage() {
           </CardBody>
 
           <CardFooter className="text-xs text-ink-muted">
-            <span>Món dẫn đầu doanh thu</span>
+            <span>Món dẫn đầu</span>
             <span className="num font-medium text-st-empty-ink">
               {topDish ? `${topDish.tenMonAn} · ${topDish.unitsSold} phần` : 'Chưa có dữ liệu'}
             </span>
           </CardFooter>
         </Card>
-      </div>
-
-      {/* Dải ghi chú khóa quyền cuối trang (mockup 09) */}
-      <div className="flex items-center gap-3 rounded-lg border border-line bg-paper-warm px-4 py-3 text-xs text-ink-muted">
-        <ShieldCheck size={16} aria-hidden className="shrink-0 text-gold-ink" />
-        <p>
-          <strong className="font-medium text-ink">Doanh thu được khóa chặt theo vai trò (FR-19).</strong>{' '}
-          Chỉ vai trò Chủ nhà hàng mới được xem biểu đồ doanh thu, top món và sổ quỹ dòng tiền.
-        </p>
       </div>
     </PageBody>
   );

@@ -1,4 +1,4 @@
-import { getCurrentMonthIso, getTodayIso } from '@/lib/clock';
+import { DEMO_TODAY } from '@/lib/clock';
 import type { Tone } from '@/lib/labels';
 import { classifyLeaveThreeState } from '@/store/useRestaurantStore';
 import type {
@@ -104,7 +104,7 @@ function toIsoDateUtc(date: Date): string {
 
 /** Tạo 7 ngày T2..CN của tuần chứa `anchorDate`, cộng thêm `weekOffset` tuần. */
 export function getWeekDaysAnchored(
-  anchorDate: string = getTodayIso(),
+  anchorDate: string = DEMO_TODAY,
   weekOffset = 0,
 ): WeekDaySlot[] {
   const base = parseIsoDateUtc(anchorDate);
@@ -199,8 +199,8 @@ export function calculatePayrollSummary(
     DatabaseSnapshot,
     'tbl_nhan_vien' | 'tbl_ca_lam_viec' | 'tbl_phan_cong_ca' | 'tbl_don_nghi_phep' | 'tbl_bang_luong'
   >,
-  periodMonth: string = getCurrentMonthIso(),
-  referenceDate: string = getTodayIso(),
+  periodMonth = '2026-11',
+  referenceDate: string = DEMO_TODAY,
 ): PayrollSummary {
   const shiftMap = new Map(snapshot.tbl_ca_lam_viec.map((c) => [c.ma_ca, c]));
   const hoursOf = (maCa: string) => {

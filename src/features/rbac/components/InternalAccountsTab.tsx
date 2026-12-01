@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'react';
-import { KeyRound, Lock, LockOpen, Search, Settings2, UserPlus } from 'lucide-react';
+import { KeyRound, Lock, LockOpen, Search, UserPlus } from 'lucide-react';
 import { formatDateVi } from '@/lib/format';
 import { ROLE_META } from '@/lib/labels';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Card, CardBody, CardFooter, CardHeader } from '@/components/ui/Card';
+import { Card, CardFooter, CardHeader } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Form';
 import { Avatar, EmptyState, Table, Td, Th, Tr } from '@/components/ui/Misc';
 import { MASKED_SECRET } from '../rbacHelpers';
 import type { EnrichedAccountRow } from '../useRbacData';
-import { AccountModal, type PublicTaiKhoan } from './AccountModal';
+import { AddStaffAccountModal } from './AddStaffAccountModal';
 
 interface InternalAccountsTabProps {
   accounts: EnrichedAccountRow[];
@@ -31,14 +31,12 @@ function normalizeText(value: string): string {
  */
 export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
   const [query, setQuery] = useState('');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingAccount, setEditingAccount] = useState<PublicTaiKhoan | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const authUser = useRestaurantStore((s) => s.authUser);
-  const snapshot = useRestaurantStore((s) => s.snapshot);
+  const roles = useRestaurantStore((s) => s.snapshot.tbl_vai_tro);
   const toggleAccountLock = useRestaurantStore((s) => s.toggleAccountLock);
-  const createAccount = useRestaurantStore((s) => s.createAccount);
-  const updateAccount = useRestaurantStore((s) => s.updateAccount);
+  const createStaffAccount = useRestaurantStore((s) => s.createStaffAccount);
   const isOwner = currentRole === 'Owner';
 
   const filtered = useMemo(() => {
@@ -63,10 +61,10 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
     <Card>
       <CardHeader
         title="Tài khoản đăng nhập nội bộ"
-        subtitle="Liên kết 1–1 giữa tbl_tai_khoan, hồ sơ tbl_nhan_vien và vai trò tbl_vai_tro — mật khẩu băm được che ẩn hoàn toàn"
+        subtitle="Mật khẩu được mã hóa và ẩn hoàn toàn trên giao diện quản trị"
         action={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-64">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <div className="relative w-full sm:w-72">
               <Search
                 size={15}
                 aria-hidden
@@ -75,7 +73,7 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
               <Input
                 type="search"
                 aria-label="Tìm tài khoản theo tên đăng nhập, nhân viên hoặc vai trò"
-                placeholder="Tìm username, tên nhân viên..."
+                placeholder="Tìm tài khoản, tên nhân viên..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 className="h-9 pl-9"
@@ -83,30 +81,18 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
             </div>
             {isOwner && (
               <Button
-                variant="primary"
                 size="sm"
-                icon={<UserPlus size={14} />}
-                onClick={() => {
-                  setEditingAccount(null);
-                  setModalOpen(true);
-                }}
+                variant="primary"
+                icon={<UserPlus size={15} />}
+                onClick={() => setAddModalOpen(true)}
+                className="h-9 shrink-0"
               >
-                Cấp tài khoản
+                Thêm nhân viên
               </Button>
             )}
           </div>
         }
       />
-
-      <CardBody className="pt-4 pb-0">
-        <div className="flex items-start gap-2.5 rounded-lg border border-line bg-paper-warm px-4 py-3 text-xs text-ink-muted">
-          <Lock size={14} aria-hidden className="mt-0.5 shrink-0 text-primary" />
-          <span>
-            Chính sách bảo mật định danh: Trường mật khẩu băm (<code className="num">bcrypt</code>)
-            không bao giờ được truy xuất hay hiển thị trên giao diện quản trị.
-          </span>
-        </div>
-      </CardBody>
 
       <div className="mt-4">
         {filtered.length === 0 ? (
@@ -197,35 +183,22 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
                     </Td>
                     {isOwner && (
                       <Td className="text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            icon={<Settings2 size={13} />}
-                            onClick={() => {
-                              setEditingAccount(account);
-                              setModalOpen(true);
-                            }}
-                          >
-                            Phân quyền
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant={account.trang_thai_khoa ? 'gold' : 'secondary'}
-                            disabled={isSelf}
-                            title={
-                              isSelf
-                                ? 'Không thể tự khóa tài khoản đang đăng nhập'
-                                : account.trang_thai_khoa
-                                  ? 'Mở khóa tài khoản nhân viên'
-                                  : 'Khóa tạm thời tài khoản nhân viên'
-                            }
-                            icon={account.trang_thai_khoa ? <LockOpen size={13} /> : <Lock size={13} />}
-                            onClick={() => void toggleAccountLock(account.ma_tai_khoan)}
-                          >
-                            {account.trang_thai_khoa ? 'Mở khóa' : 'Khóa TK'}
-                          </Button>
-                        </div>
+                        <Button
+                          size="sm"
+                          variant={account.trang_thai_khoa ? 'gold' : 'secondary'}
+                          disabled={isSelf}
+                          title={
+                            isSelf
+                              ? 'Không thể tự khóa tài khoản đang đăng nhập'
+                              : account.trang_thai_khoa
+                                ? 'Mở khóa tài khoản nhân viên'
+                                : 'Khóa tạm thời tài khoản nhân viên'
+                          }
+                          icon={account.trang_thai_khoa ? <LockOpen size={13} /> : <Lock size={13} />}
+                          onClick={() => void toggleAccountLock(account.ma_tai_khoan)}
+                        >
+                          {account.trang_thai_khoa ? 'Mở khóa' : 'Khóa TK'}
+                        </Button>
                       </Td>
                     )}
                   </Tr>
@@ -244,16 +217,14 @@ export function InternalAccountsTab({ accounts }: InternalAccountsTabProps) {
         <span className="text-xs text-ink-muted">Chuẩn phân quyền RBAC 6 vai trò nhân viên</span>
       </CardFooter>
 
-      <AccountModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        editingAccount={editingAccount}
-        staff={snapshot.tbl_nhan_vien}
-        roles={snapshot.tbl_vai_tro}
-        existingAccounts={snapshot.tbl_tai_khoan}
-        onCreate={createAccount}
-        onUpdate={updateAccount}
-      />
+      {isOwner && (
+        <AddStaffAccountModal
+          open={addModalOpen}
+          onClose={() => setAddModalOpen(false)}
+          roles={roles}
+          onSubmit={createStaffAccount}
+        />
+      )}
     </Card>
   );
 }

@@ -188,7 +188,9 @@ INSERT IGNORE INTO tbl_nhat_ky_bep (ma_log_bep, ma_chi_tiet_order, ma_dau_bep, t
 INSERT IGNORE INTO tbl_hoa_don (ma_hoa_don, ma_order, ma_khach_hang, ma_thu_ngan, ngay_lap_hoa_don, tong_tien_mon, tien_giam_gia, tien_coc_tru, tien_thue_vat, tong_tien_phai_tra, xuat_vat, ma_so_thue_vat, ten_cong_ty_vat, trang_thai_tt) VALUES
 ('HD-20261124-103', 'ORD-103', 'KH-TH01', 'NV-TN01', '2026-11-24 17:38:00', 1320000, 66000, 0, 100320, 1354320, FALSE, NULL, NULL, 'ChoThanhToan');
 
--- 22. Giao dịch thanh toán (trống ban đầu vì HD-20261124-103 đang ở trạng thái ChoThanhToan)
+-- 22. Giao dịch thanh toán
+INSERT IGNORE INTO tbl_giao_dich_thanh_toan (ma_giao_dich, ma_hoa_don, phuong_thuc, so_tien_nhan, tien_thoi, ma_tham_chieu_nh, thoi_gian_giao_dich) VALUES
+('GD-DEMO-01', 'HD-20261124-103', 'ChuyenKhoanQR', 1354320, 0, 'VIETQR-ACRMS-9981', '2026-11-24 14:15:00');
 
 -- 23. Nhà cung cấp thực phẩm & Công nợ
 INSERT IGNORE INTO tbl_nha_cung_cap (ma_nha_cung_cap, ten_nha_cung_cap, nguoi_lien_he, so_dien_thoai, dia_chi, so_tai_khoan, cong_no_hien_tai) VALUES

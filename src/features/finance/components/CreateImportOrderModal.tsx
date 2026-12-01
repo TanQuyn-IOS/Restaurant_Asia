@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Check, PackagePlus } from 'lucide-react';
-import { getTodayIso } from '@/lib/clock';
+import { DEMO_TODAY } from '@/lib/clock';
 import { formatVnd } from '@/lib/format';
 import { useRestaurantStore, verifyRbacPermission } from '@/store/useRestaurantStore';
 import { Button } from '@/components/ui/Button';
@@ -14,18 +14,11 @@ interface CreateImportOrderModalProps {
   onClose: () => void;
 }
 
-function addDaysIso(isoDate: string, days: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y || 2026, (m || 11) - 1, (d || 24) + days));
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
-}
-
 export function CreateImportOrderModal({
   open,
   initialIngredientId,
   onClose,
 }: CreateImportOrderModalProps) {
-  const todayIso = getTodayIso();
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const suppliers = useRestaurantStore((s) => s.snapshot.tbl_nha_cung_cap);
   const ingredients = useRestaurantStore((s) => s.snapshot.tbl_nguyen_lieu);
@@ -35,7 +28,7 @@ export function CreateImportOrderModal({
   const [ingredientId, setIngredientId] = useState(ingredients[0]?.ma_nguyen_lieu ?? '');
   const [quantity, setQuantity] = useState('10');
   const [unitPrice, setUnitPrice] = useState('620000');
-  const [expiryDate, setExpiryDate] = useState(() => addDaysIso(todayIso, 30));
+  const [expiryDate, setExpiryDate] = useState('2026-12-30');
   const [paidAmount, setPaidAmount] = useState('5000000');
   const [fundType, setFundType] = useState<'TienMat' | 'TaiKhoanNganHang'>('TaiKhoanNganHang');
   const [submitted, setSubmitted] = useState(false);
@@ -58,9 +51,9 @@ export function CreateImportOrderModal({
     setQuantity(String(defaultQty));
     setUnitPrice(String(defaultPrice));
     setPaidAmount(String(Math.round(defaultQty * defaultPrice)));
-    setExpiryDate(addDaysIso(todayIso, 30));
+    setExpiryDate('2026-12-30');
     if (!supplierId && suppliers[0]) setSupplierId(suppliers[0].ma_nha_cung_cap);
-  }, [open, initialIngredientId, ingredients, suppliers, supplierId, todayIso]);
+  }, [open, initialIngredientId, ingredients, suppliers, supplierId]);
 
   const selectedIngredient = ingredients.find((n) => n.ma_nguyen_lieu === ingredientId);
 
@@ -75,9 +68,9 @@ export function CreateImportOrderModal({
           han_su_dung_lo: expiryDate,
           tien_da_thanh_toan: Number(paidAmount),
         },
-        todayIso,
+        DEMO_TODAY,
       ),
-    [supplierId, ingredientId, quantity, unitPrice, expiryDate, paidAmount, todayIso],
+    [supplierId, ingredientId, quantity, unitPrice, expiryDate, paidAmount],
   );
 
   const handleIngredientChange = (nextId: string) => {
@@ -117,9 +110,8 @@ export function CreateImportOrderModal({
       onClose={onClose}
       size="md"
       icon={<PackagePlus size={20} />}
-      eyebrow="KHO & NHẬP HÀNG · MOD-08"
-      title="Lập phiếu nhập kho nguyên liệu"
-      description="Tự động cộng tồn kho, tính lại đơn giá bình quân, ghi công nợ NCC và bút toán Chi nhập hàng vào Sổ quỹ Chủ."
+      title="Lập phiếu nhập kho"
+      description="Cộng tồn kho, cập nhật đơn giá, công nợ và sổ quỹ."
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -223,7 +215,7 @@ export function CreateImportOrderModal({
               <Input
                 id={id}
                 type="date"
-                min={todayIso}
+                min="2026-11-25"
                 aria-describedby={describedBy}
                 invalid={invalid}
                 value={expiryDate}

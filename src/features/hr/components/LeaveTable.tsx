@@ -1,5 +1,5 @@
 import { CalendarOff, Check, Plus, XCircle } from 'lucide-react';
-import { getTodayIso } from '@/lib/clock';
+import { DEMO_TODAY } from '@/lib/clock';
 import { formatDateVi } from '@/lib/format';
 import { LEAVE_STATE_META } from '@/lib/labels';
 import { classifyLeaveThreeState } from '@/store/useRestaurantStore';
@@ -38,7 +38,7 @@ export function LeaveTable({
     return (
       <EmptyState
         icon={<CalendarOff size={22} />}
-        title={`Không có đơn nào thuộc nhóm “${LEAVE_STATE_META[activeTab].label}”`}
+        title={`Không có đơn thuộc mục "${LEAVE_STATE_META[activeTab].label}"`}
         description="Khi tạo mới hoặc duyệt đơn nghỉ phép, hệ thống sẽ tự động phân loại theo mốc ngày hôm nay."
         action={
           <Button variant="secondary" size="sm" icon={<Plus size={14} />} onClick={onCreateNew}>
@@ -69,7 +69,7 @@ export function LeaveTable({
           const ca = shiftMap.get(don.ma_ca_nghi);
           const displayName = nv ? cleanStaffName(nv.ho_ten) : don.ma_nhan_vien;
           const posMeta = nv ? STAFF_POSITION_META[nv.chuc_vu] : null;
-          const threeState = classifyLeaveThreeState(don.ngay_nghi, getTodayIso());
+          const threeState = classifyLeaveThreeState(don.ngay_nghi, DEMO_TODAY);
           const stateMeta = LEAVE_STATE_META[threeState];
           const approvalMeta = LEAVE_APPROVAL_META[don.trang_thai_duyet];
 

@@ -1,21 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   Banknote,
   Calendar,
-  CheckCircle2,
   Clock,
   Download,
   FileMinus2,
   Lock,
   ShieldCheck,
 } from 'lucide-react';
-import { getCurrentMonthIso, getTodayIso } from '@/lib/clock';
+import { DEMO_TODAY } from '@/lib/clock';
 import { formatVnd, formatVndCompact } from '@/lib/format';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardFooter, CardHeader, StatCard } from '@/components/ui/Card';
-import { Select } from '@/components/ui/Form';
 import { Avatar, EmptyState, Table, Td, Th, Tr } from '@/components/ui/Misc';
 import { PageBody, PageHeader } from '@/components/ui/PageHeader';
 import { RoleWorkspaceCard } from './components/RoleWorkspaceCard';
@@ -27,20 +25,6 @@ import {
   triggerCsvDownload,
 } from './payroll';
 
-function formatMonthParts(ym: string) {
-  const [yStr, mStr] = ym.split('-');
-  const year = Number(yStr) || 2026;
-  const month = Number(mStr) || 1;
-  const lastDay = new Date(year, month, 0).getDate();
-  const mm = String(month).padStart(2, '0');
-  return {
-    title: `Tháng ${mm}/${year}`,
-    shortTitle: `tháng ${mm}/${year}`,
-    rangeHint: `01/${mm} – ${String(lastDay).padStart(2, '0')}/${mm}/${year}`,
-    deadlineHint: `${String(lastDay).padStart(2, '0')}/${mm}`,
-  };
-}
-
 export function PayrollPage() {
   const currentRole = useRestaurantStore((s) => s.currentRole);
   const staff = useRestaurantStore((s) => s.snapshot.tbl_nhan_vien);
@@ -48,30 +32,8 @@ export function PayrollPage() {
   const assignments = useRestaurantStore((s) => s.snapshot.tbl_phan_cong_ca);
   const leaves = useRestaurantStore((s) => s.snapshot.tbl_don_nghi_phep);
   const payrollRecords = useRestaurantStore((s) => s.snapshot.tbl_bang_luong);
-  const settleMonthlyPayroll = useRestaurantStore((s) => s.settleMonthlyPayroll);
-
-  const currentMonthIso = getCurrentMonthIso();
-  const todayIso = getTodayIso();
-
-  const monthOptions = useMemo(() => {
-    const set = new Set<string>([currentMonthIso]);
-    payrollRecords.forEach((p) => {
-      if (/^\d{4}-\d{2}$/.test(p.thang_nam)) set.add(p.thang_nam);
-    });
-    assignments.forEach((a) => {
-      const ym = a.ngay_lam_viec?.slice(0, 7);
-      if (ym && /^\d{4}-\d{2}$/.test(ym)) set.add(ym);
-    });
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [currentMonthIso, payrollRecords, assignments]);
-
-  const [selectedMonth, setSelectedMonth] = useState(currentMonthIso);
-  const [payFund, setPayFund] = useState<'TienMat' | 'TaiKhoanNganHang'>('TaiKhoanNganHang');
-  const [settling, setSettling] = useState(false);
 
   const isOwner = currentRole === 'Owner';
-  const canSettlePayroll = currentRole === 'Owner' || currentRole === 'HR';
-  const monthMeta = useMemo(() => formatMonthParts(selectedMonth), [selectedMonth]);
 
   const summary = useMemo(
     () =>
@@ -83,20 +45,11 @@ export function PayrollPage() {
           tbl_don_nghi_phep: leaves,
           tbl_bang_luong: payrollRecords,
         },
-        selectedMonth,
-        todayIso,
+        '2026-11',
+        DEMO_TODAY,
       ),
-    [staff, shifts, assignments, leaves, payrollRecords, selectedMonth, todayIso],
+    [staff, shifts, assignments, leaves, payrollRecords],
   );
-
-  const handleSettle = async () => {
-    setSettling(true);
-    try {
-      await settleMonthlyPayroll(selectedMonth, payFund);
-    } finally {
-      setSettling(false);
-    }
-  };
 
   const handleExportCsv = () => {
     const headers = [
@@ -125,7 +78,7 @@ export function PayrollPage() {
       r.netPay,
       r.paidAt ? 'Đã chi trả' : 'Đang rà soát',
     ]);
-    triggerCsvDownload(`bang-luong-ca-${selectedMonth}.csv`, buildUtf8Csv(headers, rows));
+    triggerCsvDownload('bang-luong-ca-2026-11.csv', buildUtf8Csv(headers, rows));
   };
 
   return (
@@ -133,54 +86,17 @@ export function PayrollPage() {
       <RoleWorkspaceCard />
 
       <PageHeader
-        eyebrow="NHÂN SỰ & VẬN HÀNH · MOD-07"
-        title="Bảng lương theo ca"
-        description={`Tổng hợp giờ làm chính xác, số ca sáng – chiều – tối và khấu trừ nghỉ phép tự động cho kỳ lương ${monthMeta.shortTitle}.`}
+        title="Bảng lương ca"
+        description="Tổng hợp giờ làm, số ca và khấu trừ nghỉ phép kỳ tháng 11/2026."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label="Chọn kỳ lương"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="h-9 w-36"
-            >
-              {monthOptions.map((m) => (
-                <option key={m} value={m}>
-                  {formatMonthParts(m).title}
-                </option>
-              ))}
-            </Select>
-            {canSettlePayroll && (
-              <>
-                <Select
-                  aria-label="Nguồn chi lương"
-                  value={payFund}
-                  onChange={(e) => setPayFund(e.target.value as 'TienMat' | 'TaiKhoanNganHang')}
-                  className="h-9 w-40"
-                >
-                  <option value="TaiKhoanNganHang">Quỹ ngân hàng</option>
-                  <option value="TienMat">Quỹ tiền mặt</option>
-                </Select>
-                <Button
-                  variant="primary"
-                  icon={<CheckCircle2 size={15} />}
-                  onClick={handleSettle}
-                  loading={settling}
-                  disabled={summary.rows.length === 0 || summary.allPaid}
-                >
-                  {summary.allPaid ? 'Đã chốt & chi trả' : 'Chốt & Chi trả lương'}
-                </Button>
-              </>
-            )}
-            <Button
-              variant="secondary"
-              icon={<Download size={15} />}
-              onClick={handleExportCsv}
-              disabled={summary.rows.length === 0}
-            >
-              Xuất bảng lương CSV
-            </Button>
-          </div>
+          <Button
+            variant="secondary"
+            icon={<Download size={15} />}
+            onClick={handleExportCsv}
+            disabled={summary.rows.length === 0}
+          >
+            Xuất CSV
+          </Button>
         }
       />
 
@@ -188,8 +104,8 @@ export function PayrollPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Kỳ lương"
-          value={monthMeta.title}
-          hint={monthMeta.rangeHint}
+          value="Tháng 11/2026"
+          hint="01/11 – 30/11/2026"
           tone="neutral"
           icon={<Calendar size={18} />}
         />
@@ -213,7 +129,7 @@ export function PayrollPage() {
           hint={
             summary.allPaid
               ? 'Toàn bộ phiếu lương đã quyết toán'
-              : `${summary.paidCount}/${summary.staffCount} phiếu đã chi · rà soát trước ${monthMeta.deadlineHint}`
+              : `${summary.paidCount}/${summary.staffCount} phiếu đã chi · rà soát trước 30/11`
           }
           hintTone={summary.allPaid ? 'success' : 'danger'}
           tone="danger"
@@ -221,21 +137,17 @@ export function PayrollPage() {
         />
       </div>
 
-      {/* Bảng lương ca hàng tháng (mockup 07) */}
+      {/* Bảng lương ca hàng tháng */}
       <Card>
         <CardHeader
-          title={`Bảng lương ca ${monthMeta.shortTitle}`}
-          subtitle={`Giờ chấm công thực tế và khấu trừ ngày nghỉ đã duyệt · ${monthMeta.title}`}
+          title="Chi tiết lương tháng 11/2026"
+          subtitle="Theo giờ chấm công thực tế và ngày nghỉ đã duyệt"
           action={
             !isOwner ? (
               <Badge tone="success" icon={<Lock size={12} />} className="rounded-lg px-3 py-1.5">
-                Chế độ Quản lý — đã ẩn doanh thu
+                Đã ẩn doanh thu
               </Badge>
-            ) : (
-              <Badge tone="gold" icon={<ShieldCheck size={12} />} className="rounded-lg px-3 py-1.5">
-                Phân hệ Nhân sự · MOD-07
-              </Badge>
-            )
+            ) : undefined
           }
         />
 
@@ -352,11 +264,8 @@ export function PayrollPage() {
         <CardFooter className="flex-wrap text-xs text-ink-muted">
           <span className="inline-flex items-center gap-2">
             <ShieldCheck size={14} aria-hidden className="text-st-empty-ink" />
-            Hồ sơ nghỉ phép đã đồng bộ tự động · Cập nhật tức thì theo dữ liệu phân ca
+            Tự động đối trừ ngày nghỉ đã duyệt theo lịch phân ca
           </span>
-          {!isOwner && (
-            <span>Bảo mật FR-19: Số liệu doanh thu và sổ quỹ được ẩn hoàn toàn với vai trò hiện tại</span>
-          )}
         </CardFooter>
       </Card>
     </PageBody>

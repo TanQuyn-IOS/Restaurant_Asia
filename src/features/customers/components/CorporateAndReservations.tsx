@@ -1,8 +1,6 @@
-import { useState } from 'react';
-import { Building2, CalendarCheck, ChevronRight, Mail, Users, XCircle } from 'lucide-react';
+import { Building2, CalendarCheck, ChevronRight, Mail, Users } from 'lucide-react';
 import { formatClock, formatDateVi, formatVnd } from '@/lib/format';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { EmptyState, Table, Td, Th, Tr } from '@/components/ui/Misc';
 import { CustomerGroupBadge } from '@/components/domain/badges';
@@ -12,28 +10,22 @@ import type { CorporateProfileRecord, CustomerReservationRecord } from '../useCu
 interface CorporateAndReservationsProps {
   corporates: CorporateProfileRecord[];
   reservations: CustomerReservationRecord[];
-  canManage?: boolean;
   onSelectCustomerId: (maKhachHang: string) => void;
-  onCancelReservation?: (maPhieuDat: string, refundDeposit?: boolean) => Promise<unknown>;
 }
 
 /** Khối 7/5 bên dưới danh bạ: Pháp nhân Khách đoàn (VAT) & Phiếu đặt bàn kèm tiền đặt cọc. */
 export function CorporateAndReservations({
   corporates,
   reservations,
-  canManage = false,
   onSelectCustomerId,
-  onCancelReservation,
 }: CorporateAndReservationsProps) {
-  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Trái (7/12): Hồ sơ pháp nhân Khách đoàn & xuất hóa đơn VAT */}
       <Card className="lg:col-span-7">
         <CardHeader
-          title="Pháp nhân khách đoàn & hóa đơn VAT"
-          subtitle="Thông tin đối chiếu mã số thuế từ bảng tbl_khach_doan khi Thu ngân xuất hóa đơn điện tử"
+          title="Pháp nhân khách đoàn & VAT"
+          subtitle="Mã số thuế đối chiếu khi xuất hóa đơn điện tử"
           action={
             <Badge tone="primary" icon={<Building2 size={12} aria-hidden />}>
               <span className="num">{corporates.length}</span> doanh nghiệp
@@ -132,8 +124,8 @@ export function CorporateAndReservations({
           {reservations.length === 0 ? (
             <EmptyState
               icon={<CalendarCheck size={22} />}
-              title="Chưa có phiếu đặt bàn nào"
-              description="Các phiếu đặt trước từ bảng tbl_phieu_dat_ban sẽ hiển thị tại đây."
+              title="Chưa có phiếu đặt bàn"
+              description="Các phiếu đặt bàn trước sẽ hiển thị tại đây."
             />
           ) : (
             <ul className="divide-y divide-line">
@@ -189,68 +181,6 @@ export function CorporateAndReservations({
                     {reservation.ghi_chu_tiec && (
                       <p className="mt-2 text-xs text-ink-muted">{reservation.ghi_chu_tiec}</p>
                     )}
-
-                    {canManage &&
-                      onCancelReservation &&
-                      reservation.trang_thai_dat === 'DaNhan' && (
-                        <div className="mt-3">
-                          {confirmCancelId === reservation.ma_phieu_dat ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-sunken/50 px-3 py-2">
-                              <span className="text-xs font-medium text-ink-soft">
-                                Xác nhận hủy phiếu {reservation.ma_phieu_dat}?
-                              </span>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {reservation.tien_dat_coc > 0 && (
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    loading={busyId === reservation.ma_phieu_dat}
-                                    onClick={async () => {
-                                      setBusyId(reservation.ma_phieu_dat);
-                                      await onCancelReservation(reservation.ma_phieu_dat, true);
-                                      setBusyId(null);
-                                      setConfirmCancelId(null);
-                                    }}
-                                  >
-                                    Hủy & hoàn cọc
-                                  </Button>
-                                )}
-                                <Button
-                                  size="sm"
-                                  variant="danger"
-                                  loading={busyId === reservation.ma_phieu_dat}
-                                  onClick={async () => {
-                                    setBusyId(reservation.ma_phieu_dat);
-                                    await onCancelReservation(reservation.ma_phieu_dat, false);
-                                    setBusyId(null);
-                                    setConfirmCancelId(null);
-                                  }}
-                                >
-                                  {reservation.tien_dat_coc > 0 ? 'Hủy (giữ cọc)' : 'Xác nhận hủy'}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setConfirmCancelId(null)}
-                                >
-                                  Đóng
-                                </Button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex justify-end">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                icon={<XCircle size={13} />}
-                                onClick={() => setConfirmCancelId(reservation.ma_phieu_dat)}
-                              >
-                                Hủy đặt bàn
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      )}
                   </li>
                 );
               })}

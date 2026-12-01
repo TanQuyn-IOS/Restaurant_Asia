@@ -1,6 +1,6 @@
-import { AlertTriangle, Layers, Package, PauseCircle, Pencil, PlayCircle, Scale } from 'lucide-react';
+import { AlertTriangle, Layers, Package, PauseCircle, PlayCircle } from 'lucide-react';
 import { formatVnd } from '@/lib/format';
-import type { DishAvailability, MonAn } from '@/types/database';
+import type { DishAvailability } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DishImage } from '@/components/domain/badges';
@@ -9,21 +9,11 @@ import type { EnrichedDishRow } from '../useMenuData';
 interface DishDetailPanelProps {
   row: EnrichedDishRow;
   canToggle: boolean;
-  canEdit?: boolean;
   onChangeStatus: (maMonAn: string, nextState: DishAvailability) => void;
-  onEditDish?: (dish: MonAn) => void;
-  onEditBomOrCombo?: (dish: MonAn) => void;
 }
 
 /** Khối chi tiết mở rộng cho từng món ăn: định mức BOM (trừ kho khi KDS xong) hoặc thành phần gói Combo. */
-export function DishDetailPanel({
-  row,
-  canToggle,
-  canEdit = false,
-  onChangeStatus,
-  onEditDish,
-  onEditBomOrCombo,
-}: DishDetailPanelProps) {
+export function DishDetailPanel({ row, canToggle, onChangeStatus }: DishDetailPanelProps) {
   const { dish, bomItems, comboComponents, comboStandaloneTotal } = row;
   const comboSavings = Math.max(0, comboStandaloneTotal - dish.don_gia);
 
@@ -31,54 +21,33 @@ export function DishDetailPanel({
     <div className="space-y-4 bg-paper-warm px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <p className="eyebrow">Mô tả & chuẩn phục vụ</p>
+          <p className="t-label">Mô tả</p>
           <p className="mt-1 text-sm text-ink-soft">
-            {dish.mo_ta || 'Món ăn đặc trưng chế biến nóng tại bếp Á Châu.'}
+            {dish.mo_ta || 'Món ăn chế biến nóng tại bếp.'}
           </p>
         </div>
 
-        {(canToggle || canEdit) && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {canEdit && onEditDish && (
+        {canToggle && (
+          <div className="flex shrink-0 items-center gap-2">
+            {dish.trang_thai_mon === 'TamNgung' ? (
               <Button
                 size="sm"
                 variant="secondary"
-                icon={<Pencil size={14} aria-hidden />}
-                onClick={() => onEditDish(dish)}
+                icon={<PlayCircle size={14} aria-hidden />}
+                onClick={() => onChangeStatus(dish.ma_mon_an, 'ConMon')}
               >
-                Sửa món
+                Mở bán lại
               </Button>
-            )}
-            {canEdit && onEditBomOrCombo && (
+            ) : (
               <Button
                 size="sm"
-                variant="secondary"
-                icon={<Scale size={14} aria-hidden />}
-                onClick={() => onEditBomOrCombo(dish)}
+                variant="ghost"
+                icon={<PauseCircle size={14} aria-hidden />}
+                onClick={() => onChangeStatus(dish.ma_mon_an, 'TamNgung')}
               >
-                {dish.is_combo ? 'Sửa Combo' : 'Sửa BOM'}
+                Tạm ngưng phục vụ
               </Button>
             )}
-            {canToggle &&
-              (dish.trang_thai_mon === 'TamNgung' ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<PlayCircle size={14} aria-hidden />}
-                  onClick={() => onChangeStatus(dish.ma_mon_an, 'ConMon')}
-                >
-                  Mở bán lại
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<PauseCircle size={14} aria-hidden />}
-                  onClick={() => onChangeStatus(dish.ma_mon_an, 'TamNgung')}
-                >
-                  Tạm ngưng phục vụ
-                </Button>
-              ))}
           </div>
         )}
       </div>
@@ -109,7 +78,7 @@ export function DishDetailPanel({
 
           {comboComponents.length === 0 ? (
             <p className="mt-3 text-xs text-ink-muted">
-              Chưa cấu hình danh sách món thành phần trong bảng `tbl_chi_tiet_combo`.
+              Chưa khai báo món thành phần cho gói combo này.
             </p>
           ) : (
             <ul className="mt-3 divide-y divide-line">
@@ -152,7 +121,7 @@ export function DishDetailPanel({
             <div className="flex items-center gap-2">
               <Layers size={15} aria-hidden className="text-primary" />
               <p className="text-sm font-medium text-ink">
-                Định mức tiêu hao nguyên liệu (BOM · tự trừ kho khi KDS Hoàn thành)
+                Định mức trừ kho (BOM)
               </p>
             </div>
             <Badge tone={bomItems.length > 0 ? 'info' : 'neutral'} size="sm">
@@ -162,7 +131,7 @@ export function DishDetailPanel({
 
           {bomItems.length === 0 ? (
             <p className="mt-3 text-xs text-ink-muted">
-              Món này chưa khai báo định mức nguyên liệu trong bảng `tbl_dinh_muc_mon`.
+              Món này chưa khai báo định mức nguyên liệu.
             </p>
           ) : (
             <div className="mt-3 overflow-x-auto">

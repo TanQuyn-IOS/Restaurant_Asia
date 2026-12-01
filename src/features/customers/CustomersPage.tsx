@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Building2, ChevronRight, Search, UserPlus, Users } from 'lucide-react';
+import { Building2, ChevronRight, Search, Users } from 'lucide-react';
 import { formatDateVi, formatNumber, formatVnd } from '@/lib/format';
 import { CUSTOMER_GROUP_META } from '@/lib/labels';
-import { useRestaurantStore } from '@/store/useRestaurantStore';
 import type { CustomerGroupType } from '@/types/database';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -14,22 +13,17 @@ import { Segmented } from '@/components/ui/Tabs';
 import { CustomerGroupBadge } from '@/components/domain/badges';
 import { CorporateAndReservations } from './components/CorporateAndReservations';
 import { CustomerDetailSheet } from './components/CustomerDetailSheet';
-import { CustomerFormModal } from './components/CustomerFormModal';
 import { CustomerGroupBento } from './components/CustomerGroupBento';
 import {
   CARD_TIER_RULES,
   filterCustomerRows,
   type CustomerFilterKey,
 } from './customerHelpers';
-import { useCustomersData, type EnrichedCustomerRow } from './useCustomersData';
+import { useCustomersData } from './useCustomersData';
 
 const GROUP_ORDER: CustomerGroupType[] = ['VangLai', 'Thuong', 'VIP', 'Doan'];
 
 export function CustomersPage() {
-  const currentRole = useRestaurantStore((s) => s.currentRole);
-  const upsertCustomer = useRestaurantStore((s) => s.upsertCustomer);
-  const cancelReservation = useRestaurantStore((s) => s.cancelReservation);
-
   const {
     rows,
     corporates,
@@ -40,13 +34,9 @@ export function CustomersPage() {
     vipGoldCount,
   } = useCustomersData();
 
-  const canManage = ['Waitstaff', 'Cashier', 'Manager', 'Owner'].includes(currentRole);
-
   const [groupFilter, setGroupFilter] = useState<CustomerFilterKey>('ALL');
   const [query, setQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingRecord, setEditingRecord] = useState<EnrichedCustomerRow | null>(null);
 
   const filteredRows = useMemo(
     () => filterCustomerRows(rows, groupFilter, query),
@@ -73,23 +63,8 @@ export function CustomersPage() {
   return (
     <PageBody>
       <PageHeader
-        eyebrow="Khách hàng · MOD-02"
-        title="4 nhóm khách hàng & hóa đơn VAT"
-        description="Chuẩn hóa chính sách phục vụ Vãng lai, Thành viên tích điểm, VIP ưu tiên KDS (giảm 10%–15%) và Khách đoàn có pháp nhân VAT, ghép bàn và đối trừ tiền cọc."
-        actions={
-          canManage && (
-            <Button
-              variant="primary"
-              icon={<UserPlus size={16} />}
-              onClick={() => {
-                setEditingRecord(null);
-                setFormOpen(true);
-              }}
-            >
-              Thêm khách hàng
-            </Button>
-          )
-        }
+        title="Khách hàng & VAT"
+        description="Hội viên, chiết khấu hạng thẻ, pháp nhân VAT và tiền đặt cọc."
       />
 
       {/* Thanh tóm tắt Bento bất đối xứng cho 4 nhóm khách */}
@@ -107,7 +82,7 @@ export function CustomersPage() {
       <Card>
         <CardHeader
           title="Danh bạ khách hàng"
-          subtitle="Chọn một hồ sơ để mở chi tiết ưu đãi hạng thẻ, thông tin VAT và lịch sử đặt bàn / dùng bữa"
+          subtitle="Chọn một khách hàng để xem ưu đãi, thông tin VAT và lịch sử đặt bàn"
         />
         <CardBody className="pb-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -283,28 +258,13 @@ export function CustomersPage() {
       <CorporateAndReservations
         corporates={corporates}
         reservations={reservations}
-        canManage={canManage}
         onSelectCustomerId={setSelectedCustomerId}
-        onCancelReservation={(maPhieu, refund) => cancelReservation(maPhieu, refund)}
       />
 
       {/* Ngăn kéo bên phải chi tiết khách hàng */}
       <CustomerDetailSheet
         record={selectedRecord}
-        canEdit={canManage}
-        onEdit={(rec) => {
-          setEditingRecord(rec);
-          setFormOpen(true);
-        }}
         onClose={() => setSelectedCustomerId(null)}
-      />
-
-      <CustomerFormModal
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        editingCustomer={editingRecord?.customer}
-        corporate={editingRecord?.corporate}
-        onSubmit={upsertCustomer}
       />
     </PageBody>
   );

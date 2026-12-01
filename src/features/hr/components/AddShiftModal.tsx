@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarPlus, Check } from 'lucide-react';
-import { getTodayIso } from '@/lib/clock';
+import { DEMO_TODAY } from '@/lib/clock';
 import { useRestaurantStore } from '@/store/useRestaurantStore';
 import { Button } from '@/components/ui/Button';
 import { Field, Input, Select } from '@/components/ui/Form';
@@ -40,13 +40,13 @@ export function AddShiftModal({ open, defaultDate, onClose }: AddShiftModalProps
 
   const [staffId, setStaffId] = useState(activeStaff[0]?.ma_nhan_vien ?? '');
   const [shiftId, setShiftId] = useState(shifts[0]?.ma_ca ?? '');
-  const [workDate, setWorkDate] = useState(defaultDate || getTodayIso());
+  const [workDate, setWorkDate] = useState(defaultDate || DEMO_TODAY);
   const [zoneId, setZoneId] = useState(zones[0]?.ma_khu_vuc ?? '');
   const [errors, setErrors] = useState<ShiftFormErrors>({});
 
   useEffect(() => {
     if (!open) return;
-    setWorkDate(defaultDate || getTodayIso());
+    setWorkDate(defaultDate || DEMO_TODAY);
     setErrors({});
     if (!staffId && activeStaff[0]) setStaffId(activeStaff[0].ma_nhan_vien);
     if (!shiftId && shifts[0]) setShiftId(shifts[0].ma_ca);
@@ -92,9 +92,8 @@ export function AddShiftModal({ open, defaultDate, onClose }: AddShiftModalProps
       onClose={onClose}
       size="md"
       icon={<CalendarPlus size={20} />}
-      eyebrow="PHÂN CÔNG CA TRỰC · MOD-07"
-      title="Thêm ca làm việc mới"
-      description="Phân rõ nhân viên làm ca nào, khung giờ nào và khu vực phụ trách cụ thể."
+      title="Thêm ca làm"
+      description="Chọn nhân viên, khung giờ và khu vực trực."
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
