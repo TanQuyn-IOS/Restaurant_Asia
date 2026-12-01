@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -39,6 +40,8 @@ import { colors, fonts, radius, shadows, spacing, touchTarget, typeScale, typogr
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DishCard } from '@/components/domain/DishCard';
 import { CartSheetModal, type CartDraftItem } from '@/components/domain/CartSheetModal';
@@ -56,6 +59,7 @@ const CUISINES: { id: 'ALL' | CuisineSchool; label: string }[] = [
 
 export default function WaitstaffTableOrderScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ tableId: string }>();
   const tableId = decodeURIComponent(String(params.tableId || ''));
 
@@ -70,6 +74,7 @@ export default function WaitstaffTableOrderScreen() {
 
   const [tab, setTab] = useState<OrderViewTab>('bill');
   const [cuisine, setCuisine] = useState<'ALL' | CuisineSchool>('ALL');
+  const [onlyAvailable, setOnlyAvailable] = useState<'ALL' | 'AVAILABLE'>('ALL');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartDraftItem[]>([]);
   const [cartVisible, setCartVisible] = useState(false);
@@ -122,11 +127,40 @@ export default function WaitstaffTableOrderScreen() {
     const q = search.trim().toLowerCase();
     return snapshot.tbl_mon_an.filter((dish) => {
       if (dish.trang_thai_mon === 'TamNgung') return false;
+      if (onlyAvailable === 'AVAILABLE' && dish.trang_thai_mon !== 'ConMon') return false;
       if (cuisine !== 'ALL' && categorySchoolMap.get(dish.ma_danh_muc) !== cuisine) return false;
       if (q && !dish.ten_mon_an.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [snapshot.tbl_mon_an, cuisine, search, categorySchoolMap]);
+  }, [snapshot.tbl_mon_an, cuisine, onlyAvailable, search, categorySchoolMap]);
+
+  const menuFilterGroups = useMemo(
+    () => [
+      {
+        id: 'cuisine',
+        label: 'Trường phái ẩm thực',
+        value: cuisine,
+        defaultValue: 'ALL',
+        onChange: (val: string) => setCuisine(val as 'ALL' | CuisineSchool),
+        options: CUISINES.map((c) => ({
+          value: c.id,
+          label: c.id === 'ALL' ? 'Tất cả trường phái' : c.label,
+        })),
+      },
+      {
+        id: 'avail',
+        label: 'Tình trạng phục vụ',
+        value: onlyAvailable,
+        defaultValue: 'ALL',
+        onChange: (val: string) => setOnlyAvailable(val as 'ALL' | 'AVAILABLE'),
+        options: [
+          { value: 'ALL', label: 'Tất cả món' },
+          { value: 'AVAILABLE', label: 'Chỉ món đang còn' },
+        ],
+      },
+    ],
+    [cuisine, onlyAvailable],
+  );
 
   const cartQty = cart.reduce((sum, c) => sum + c.so_luong, 0);
   const cartTotal = cart.reduce((sum, c) => sum + c.dish.don_gia * c.so_luong, 0);
@@ -259,6 +293,7 @@ export default function WaitstaffTableOrderScreen() {
       </View>
 
       <ScrollView
+        nestedScrollEnabled
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -275,88 +310,96 @@ export default function WaitstaffTableOrderScreen() {
                 onAction={canAddOrModify ? () => setTab('menu') : undefined}
               />
             ) : (
-              orderItems.map((item) => {
-                const dish = dishMap.get(item.ma_mon_an);
-                const parsedNote = parseTableOriginNote(item.ghi_chu_mon);
-                const cancelCheck = canCancelOrderItem(item.trang_thai_mon);
-                const tone =
-                  item.trang_thai_mon === 'DaPhucVu'
-                    ? 'empty'
-                    : item.trang_thai_mon === 'HoanThanh'
-                      ? 'gold'
-                      : item.trang_thai_mon === 'DangCheBien'
-                        ? 'billing'
-                        : 'info';
+              <ScrollableFrame
+                title="KHUNG MÓN ĐÃ GỌI CỦA BÀN"
+                itemCount={orderItems.length}
+                maxHeight={360}
+              >
+                {orderItems.map((item) => {
+                  const dish = dishMap.get(item.ma_mon_an);
+                  const parsedNote = parseTableOriginNote(item.ghi_chu_mon);
+                  const cancelCheck = canCancelOrderItem(item.trang_thai_mon);
+                  const tone =
+                    item.trang_thai_mon === 'DaPhucVu'
+                      ? 'empty'
+                      : item.trang_thai_mon === 'HoanThanh'
+                        ? 'gold'
+                        : item.trang_thai_mon === 'DangCheBien'
+                          ? 'billing'
+                          : 'info';
 
-                return (
-                  <AppCard key={item.ma_chi_tiet_order} style={styles.itemCard}>
-                    <View style={styles.rowBetween}>
-                      <Text style={[typography.smallBold, { flex: 1 }]}>
-                        {dish?.ten_mon_an ?? item.ma_mon_an} ×{item.so_luong}
-                      </Text>
-                      <StatusBadge label={getOrderItemStatusLabel(item.trang_thai_mon)} tone={tone} />
-                    </View>
-
-                    <View style={styles.rowBetween}>
-                      <Text style={typography.caption}>
-                        Lượt #{item.lan_goi} · {item.nguon_goi === 'MobileQR' ? 'Khách QR' : 'Phục vụ'} · Cay{' '}
-                        {item.muc_do_cay_yc}
-                      </Text>
-                      <Text style={typography.tabular}>
-                        {formatVnd(item.don_gia_thoi_diem * item.so_luong)}
-                      </Text>
-                    </View>
-
-                    {parsedNote.originTableId || parsedNote.cleanNote ? (
-                      <Text style={typography.caption}>
-                        {parsedNote.originTableId ? `[Từ bàn ${parsedNote.originTableId}] ` : ''}
-                        {parsedNote.cleanNote ?? ''}
-                      </Text>
-                    ) : null}
-
-                    {/* Thao tác theo trạng thái món: Hủy (FR-11) hoặc Xác nhận Đã phục vụ */}
-                    {canAddOrModify ? (
-                      <View style={styles.itemActions}>
-                        {item.trang_thai_mon === 'HoanThanh' ? (
-                          <AppButton
-                            label="Xác nhận Đã bưng lên bàn"
-                            variant="success"
-                            compact
-                            icon={<CheckCircle2 size={15} color={colors.white} />}
-                            onPress={() => markDishServedAtTable(item.ma_chi_tiet_order)}
-                            fullWidth
-                          />
-                        ) : cancelCheck.allowed ? (
-                          <AppButton
-                            label="Hủy món (Bếp chưa nấu)"
-                            variant="secondary"
-                            compact
-                            icon={<XCircle size={15} color={colors.stServing} />}
-                            onPress={() => cancelOrderItemBeforeCooking(item.ma_chi_tiet_order)}
-                            fullWidth
-                          />
-                        ) : item.trang_thai_mon === 'DangCheBien' ? (
-                          <View style={styles.lockedRow}>
-                            <Lock size={13} color={colors.inkMuted} />
-                            <Text style={typography.caption}>
-                              Bếp đang chế biến · Đã khóa quyền hủy món (FR-11)
-                            </Text>
-                          </View>
-                        ) : null}
+                  return (
+                    <AppCard key={item.ma_chi_tiet_order} style={styles.itemCard}>
+                      <View style={styles.rowBetween}>
+                        <Text style={[typography.smallBold, { flex: 1 }]}>
+                          {dish?.ten_mon_an ?? item.ma_mon_an} ×{item.so_luong}
+                        </Text>
+                        <StatusBadge label={getOrderItemStatusLabel(item.trang_thai_mon)} tone={tone} />
                       </View>
-                    ) : null}
-                  </AppCard>
-                );
-              })
+
+                      <View style={styles.rowBetween}>
+                        <Text style={[typography.caption, styles.flexText]}>
+                          Lượt #{item.lan_goi} · {item.nguon_goi === 'MobileQR' ? 'Khách QR' : 'Phục vụ'} · Cay{' '}
+                          {item.muc_do_cay_yc}
+                        </Text>
+                        <Text style={[typography.tabular, styles.valueRight]}>
+                          {formatVnd(item.don_gia_thoi_diem * item.so_luong)}
+                        </Text>
+                      </View>
+
+                      {parsedNote.originTableId || parsedNote.cleanNote ? (
+                        <Text style={typography.caption}>
+                          {parsedNote.originTableId ? `[Từ bàn ${parsedNote.originTableId}] ` : ''}
+                          {parsedNote.cleanNote ?? ''}
+                        </Text>
+                      ) : null}
+
+                      {/* Thao tác theo trạng thái món: Hủy (FR-11) hoặc Xác nhận Đã phục vụ */}
+                      {canAddOrModify ? (
+                        <View style={styles.itemActions}>
+                          {item.trang_thai_mon === 'HoanThanh' ? (
+                            <AppButton
+                              label="Xác nhận Đã bưng lên bàn"
+                              variant="success"
+                              compact
+                              icon={<CheckCircle2 size={15} color={colors.white} />}
+                              onPress={() => markDishServedAtTable(item.ma_chi_tiet_order)}
+                              fullWidth
+                            />
+                          ) : cancelCheck.allowed ? (
+                            <AppButton
+                              label="Hủy món (Bếp chưa nấu)"
+                              variant="secondary"
+                              compact
+                              icon={<XCircle size={15} color={colors.stServing} />}
+                              onPress={() => cancelOrderItemBeforeCooking(item.ma_chi_tiet_order)}
+                              fullWidth
+                            />
+                          ) : item.trang_thai_mon === 'DangCheBien' ? (
+                            <View style={styles.lockedRow}>
+                              <Lock size={13} color={colors.inkMuted} />
+                              <Text style={[typography.caption, styles.flexText]}>
+                                Bếp đang chế biến · Đã khóa quyền hủy món (FR-11)
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                      ) : null}
+                    </AppCard>
+                  );
+                })}
+              </ScrollableFrame>
             )}
 
             {/* Bảng đối chiếu & Chốt Bill (FR-15) */}
             {billCalc ? (
               <AppCard accentColor={colors.primary} style={styles.billCard}>
                 <View style={styles.rowBetween}>
-                  <View style={styles.inlineRow}>
+                  <View style={styles.inlineRowFlex}>
                     <ReceiptText size={18} color={colors.primary} />
-                    <Text style={typography.h3}>Đối chiếu Bill cùng khách (FR-15)</Text>
+                    <Text style={[typography.h3, styles.flexText]}>
+                      Đối chiếu Bill cùng khách (FR-15)
+                    </Text>
                   </View>
                 </View>
 
@@ -367,36 +410,49 @@ export default function WaitstaffTableOrderScreen() {
 
                 <View style={styles.billLines}>
                   <View style={styles.rowBetween}>
-                    <Text style={typography.small}>Tổng tiền món hoàn thành</Text>
-                    <Text style={typography.tabular}>{formatVnd(billCalc.tongTienMonHoanThanh)}</Text>
+                    <Text style={[typography.small, styles.flexText]}>
+                      Tổng tiền món hoàn thành
+                    </Text>
+                    <Text style={[typography.tabular, styles.valueRight]}>
+                      {formatVnd(billCalc.tongTienMonHoanThanh)}
+                    </Text>
                   </View>
                   {billCalc.tienGiamGia > 0 ? (
                     <View style={styles.rowBetween}>
-                      <Text style={[typography.small, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.small, styles.flexText, { color: colors.stEmptyInk }]}>
                         Giảm giá thẻ VIP ({Math.round(billCalc.tyLeGiamVip * 100)}%)
                       </Text>
-                      <Text style={[typography.tabular, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.tabular, styles.valueRight, { color: colors.stEmptyInk }]}>
                         -{formatVnd(billCalc.tienGiamGia)}
                       </Text>
                     </View>
                   ) : null}
                   <View style={styles.rowBetween}>
-                    <Text style={typography.small}>Thuế GTGT (VAT 8%)</Text>
-                    <Text style={typography.tabular}>{formatVnd(billCalc.tienThueVat)}</Text>
+                    <Text style={[typography.small, styles.flexText]}>Thuế GTGT (VAT 8%)</Text>
+                    <Text style={[typography.tabular, styles.valueRight]}>
+                      {formatVnd(billCalc.tienThueVat)}
+                    </Text>
                   </View>
                   {billCalc.tienCocTru > 0 ? (
                     <View style={styles.rowBetween}>
-                      <Text style={[typography.small, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.small, styles.flexText, { color: colors.stEmptyInk }]}>
                         Khấu trừ đặt cọc
                       </Text>
-                      <Text style={[typography.tabular, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.tabular, styles.valueRight, { color: colors.stEmptyInk }]}>
                         -{formatVnd(billCalc.tienCocTru)}
                       </Text>
                     </View>
                   ) : null}
                   <View style={[styles.rowBetween, styles.totalDivider]}>
-                    <Text style={typography.bodyMedium}>Khách cần thanh toán</Text>
-                    <Text style={[typography.metric, { color: colors.primary }]}>
+                    <Text style={[typography.bodyMedium, styles.flexText]}>
+                      Khách cần thanh toán
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
+                      style={[typography.metric, styles.totalMetric]}
+                    >
                       {formatVnd(billCalc.tongTienPhaiTra)}
                     </Text>
                   </View>
@@ -440,59 +496,76 @@ export default function WaitstaffTableOrderScreen() {
               />
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cuisineRow}
-            >
-              {CUISINES.map((c) => {
-                const active = cuisine === c.id;
-                return (
-                  <Pressable
-                    key={c.id}
-                    onPress={() => setCuisine(c.id)}
-                    style={[styles.cuisineChip, active && styles.cuisineChipActive]}
-                  >
-                    <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                      {c.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            <FilterSelectPanel
+              summaryPrefix="Chọn & lọc thực đơn"
+              panelTitle="LỌC TRƯỜNG PHÁI ẨM THỰC & TÌNH TRẠNG"
+              groups={menuFilterGroups}
+              resultCountLabel={`${filteredDishes.length} món`}
+              onResetAll={() => {
+                setCuisine('ALL');
+                setOnlyAvailable('ALL');
+              }}
+            />
 
-            <View style={styles.dishList}>
-              {filteredDishes.map((dish) => {
-                const inCart = cart.find((c) => c.dish.ma_mon_an === dish.ma_mon_an);
-                return (
-                  <DishCard
-                    key={dish.ma_mon_an}
-                    dish={dish}
-                    quantityInCart={inCart?.so_luong ?? 0}
-                    disabled={!canAddOrModify}
-                    onAdd={() => handleAddToCart(dish)}
-                    onDecrement={() => handleUpdateQty(dish.ma_mon_an, -1)}
-                  />
-                );
-              })}
-            </View>
+            {filteredDishes.length === 0 ? (
+              <EmptyState
+                icon={<UtensilsCrossed size={24} color={colors.inkMuted} />}
+                title="Không có món phù hợp bộ lọc"
+                description="Thử đặt lại bộ lọc ẩm thực hoặc xóa từ khóa tìm kiếm."
+                actionLabel="Đặt lại bộ lọc"
+                onAction={() => {
+                  setCuisine('ALL');
+                  setOnlyAvailable('ALL');
+                  setSearch('');
+                }}
+              />
+            ) : (
+              <ScrollableFrame
+                title="KHUNG THỰC ĐƠN GỌI THÊM"
+                itemCount={filteredDishes.length}
+                maxHeight={460}
+                scrollHintThreshold={3}
+              >
+                {filteredDishes.map((dish) => {
+                  const inCart = cart.find((c) => c.dish.ma_mon_an === dish.ma_mon_an);
+                  return (
+                    <DishCard
+                      key={dish.ma_mon_an}
+                      dish={dish}
+                      quantityInCart={inCart?.so_luong ?? 0}
+                      disabled={!canAddOrModify}
+                      onAdd={() => handleAddToCart(dish)}
+                      onDecrement={() => handleUpdateQty(dish.ma_mon_an, -1)}
+                    />
+                  );
+                })}
+              </ScrollableFrame>
+            )}
           </View>
         )}
       </ScrollView>
 
       {cartQty > 0 && tab === 'menu' ? (
-        <View style={styles.cartBarWrap}>
-          <Pressable onPress={() => setCartVisible(true)} style={styles.cartBar}>
-            <View style={styles.inlineRow}>
+        <View style={[styles.cartBarWrap, { bottom: Math.max(insets.bottom, spacing[3]) + 4 }]}>
+          <Pressable
+            onPress={() => setCartVisible(true)}
+            style={styles.cartBar}
+            accessibilityRole="button"
+            accessibilityLabel="Xem giỏ hàng gọi món"
+          >
+            <View style={styles.inlineRowFlex}>
               <View style={styles.cartBadge}>
                 <ShoppingBag size={16} color={colors.primary} />
                 <Text style={[typography.captionBold, { color: colors.primary }]}>{cartQty}</Text>
               </View>
-              <Text style={[typography.smallBold, { color: colors.white }]}>
+              <Text
+                numberOfLines={1}
+                style={[typography.smallBold, styles.flexText, { color: colors.white }]}
+              >
                 Xem giỏ & Đẩy xuống KDS
               </Text>
             </View>
-            <Text style={[typography.tabular, { color: colors.white }]}>
+            <Text style={[typography.tabular, styles.valueRight, { color: colors.white }]}>
               {formatVnd(cartTotal)}
             </Text>
           </Pressable>
@@ -629,6 +702,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
+  },
+  inlineRowFlex: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+  },
+  flexText: {
+    flex: 1,
+    flexShrink: 1,
+  },
+  valueRight: {
+    flexShrink: 0,
+    textAlign: 'right',
+  },
+  totalMetric: {
+    color: colors.primary,
+    flexShrink: 0,
+    maxWidth: '58%',
+    textAlign: 'right',
   },
   searchBox: {
     flexDirection: 'row',

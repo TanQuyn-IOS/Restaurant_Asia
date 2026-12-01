@@ -48,6 +48,7 @@ export default function StaffTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarAllowFontScaling: false,
         tabBarStyle: {
           backgroundColor: colors.chrome,
           borderTopColor: colors.chromeLine,
@@ -55,6 +56,9 @@ export default function StaffTabsLayout() {
           height: 58 + Math.max(insets.bottom, 8),
           paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 6,
+        },
+        tabBarItemStyle: {
+          paddingHorizontal: 2,
         },
         tabBarActiveTintColor: colors.goldBright,
         tabBarInactiveTintColor: colors.chromeMuted,
@@ -67,7 +71,7 @@ export default function StaffTabsLayout() {
       <Tabs.Screen
         name="floor"
         options={{
-          title: 'Sơ đồ bàn',
+          title: 'Sơ đồ',
           href: visible.floor ? '/(staff)/floor' : null,
           tabBarIcon: ({ color, size }) => <LayoutGrid size={size} color={color} />,
         }}
@@ -128,7 +132,7 @@ export default function StaffTabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Tài khoản',
+          title: 'Cá nhân',
           tabBarIcon: ({ color, size }) => <UserCircle size={size} color={color} />,
         }}
       />

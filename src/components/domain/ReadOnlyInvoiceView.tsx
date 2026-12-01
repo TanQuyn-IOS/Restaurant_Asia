@@ -14,6 +14,7 @@ import { formatVnd, getCustomerGroupLabel } from '@/domain/businessRules';
 import { colors, radius, spacing, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 interface ReadOnlyInvoiceViewProps {
@@ -46,7 +47,7 @@ export function ReadOnlyInvoiceView({
         <View style={styles.headerLeft}>
           <View style={styles.inlineRow}>
             <ReceiptText size={18} color={isPaid ? colors.stEmpty : colors.stBilling} />
-            <Text style={typography.h3}>{item.tableName}</Text>
+            <Text style={[typography.h3, styles.flexText]}>{item.tableName}</Text>
           </View>
           <Text style={typography.caption}>
             {invoice.ma_hoa_don} · {item.maOrder} · {getCustomerGroupLabel(item.customerGroup)}
@@ -81,7 +82,7 @@ export function ReadOnlyInvoiceView({
           {invoice.xuat_vat || item.khachDoan ? (
             <View style={styles.inlineRow}>
               <Building2 size={13} color={colors.goldInk} />
-              <Text style={[typography.caption, { color: colors.goldInk }]}>
+              <Text style={[typography.caption, styles.flexText, { color: colors.goldInk }]}>
                 VAT: {invoice.ten_cong_ty_vat || item.khachDoan?.ten_cong_ty || 'Khách đoàn'} · MST{' '}
                 {invoice.ma_so_thue_vat || item.khachDoan?.ma_so_thue || 'chưa nhập'}
               </Text>
@@ -90,7 +91,7 @@ export function ReadOnlyInvoiceView({
         </View>
       ) : null}
 
-      {/* Danh sách món đã hoàn thành (FR-15) */}
+      {/* Danh sách món đã hoàn thành (FR-15) — khung cuộn gọn khi bàn gọi nhiều món */}
       <View style={styles.linesBlock}>
         <Text style={[typography.captionBold, styles.sectionLabel]}>
           MÓN ĐÃ HOÀN THÀNH ({completedLines.length} dòng)
@@ -100,50 +101,76 @@ export function ReadOnlyInvoiceView({
             Hóa đơn đã chốt với tổng tiền món {formatVnd(invoice.tong_tien_mon)}.
           </Text>
         ) : (
-          completedLines.map((line) => (
-            <View key={line.item.ma_chi_tiet_order} style={styles.lineRow}>
-              <Text style={[typography.small, styles.dishName]} numberOfLines={2}>
-                {line.dishName} <Text style={typography.captionBold}>×{line.item.so_luong}</Text>
-              </Text>
-              <Text style={typography.tabular}>{formatVnd(line.lineTotal)}</Text>
-            </View>
-          ))
+          <ScrollableFrame
+            tone="plain"
+            maxHeight={185}
+            contentPadding={spacing[2]}
+            contentGap={spacing[1]}
+            itemCount={completedLines.length}
+            scrollHintThreshold={3}
+          >
+            {completedLines.map((line, idx) => (
+              <View
+                key={line.item.ma_chi_tiet_order}
+                style={[
+                  styles.lineRow,
+                  idx === completedLines.length - 1 && { borderBottomWidth: 0 },
+                ]}
+              >
+                <Text style={[typography.small, styles.dishName]} numberOfLines={2}>
+                  {line.dishName} <Text style={typography.captionBold}>×{line.item.so_luong}</Text>
+                </Text>
+                <Text style={[typography.tabular, styles.calcValue]}>
+                  {formatVnd(line.lineTotal)}
+                </Text>
+              </View>
+            ))}
+          </ScrollableFrame>
         )}
       </View>
 
       {/* Bảng tính đối trừ cọc + giảm VIP + VAT 8% */}
       <View style={styles.calcBox}>
         <View style={styles.calcRow}>
-          <Text style={typography.small}>Tổng tiền món hoàn thành</Text>
-          <Text style={typography.tabular}>{formatVnd(invoice.tong_tien_mon)}</Text>
+          <Text style={[typography.small, styles.calcLabel]}>Tổng tiền món hoàn thành</Text>
+          <Text style={[typography.tabular, styles.calcValue]}>
+            {formatVnd(invoice.tong_tien_mon)}
+          </Text>
         </View>
         {invoice.tien_giam_gia > 0 ? (
           <View style={styles.calcRow}>
-            <Text style={[typography.small, { color: colors.goldInk }]}>
+            <Text style={[typography.small, styles.calcLabel, { color: colors.goldInk }]}>
               Chiết khấu thành viên ({Math.round(bill.tyLeGiamVip * 100)}%)
             </Text>
-            <Text style={[typography.tabular, { color: colors.goldInk }]}>
+            <Text style={[typography.tabular, styles.calcValue, { color: colors.goldInk }]}>
               −{formatVnd(invoice.tien_giam_gia)}
             </Text>
           </View>
         ) : null}
         <View style={styles.calcRow}>
-          <Text style={typography.small}>Thuế GTGT (VAT 8%)</Text>
-          <Text style={typography.tabular}>+{formatVnd(invoice.tien_thue_vat)}</Text>
+          <Text style={[typography.small, styles.calcLabel]}>Thuế GTGT (VAT 8%)</Text>
+          <Text style={[typography.tabular, styles.calcValue]}>
+            +{formatVnd(invoice.tien_thue_vat)}
+          </Text>
         </View>
         {invoice.tien_coc_tru > 0 ? (
           <View style={styles.calcRow}>
-            <Text style={[typography.small, { color: colors.stEmptyInk }]}>
+            <Text style={[typography.small, styles.calcLabel, { color: colors.stEmptyInk }]}>
               Đối trừ tiền đặt cọc
             </Text>
-            <Text style={[typography.tabular, { color: colors.stEmptyInk }]}>
+            <Text style={[typography.tabular, styles.calcValue, { color: colors.stEmptyInk }]}>
               −{formatVnd(invoice.tien_coc_tru)}
             </Text>
           </View>
         ) : null}
         <View style={[styles.calcRow, styles.totalRow]}>
-          <Text style={typography.h3}>Tổng tiền thực thu</Text>
-          <Text style={[typography.metric, { color: colors.primary }]}>
+          <Text style={[typography.h3, styles.calcLabel]}>Tổng tiền thực thu</Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.72}
+            style={[typography.metric, styles.totalValue]}
+          >
             {formatVnd(invoice.tong_tien_phai_tra)}
           </Text>
         </View>
@@ -154,7 +181,7 @@ export function ReadOnlyInvoiceView({
         <View style={styles.paidBox}>
           <View style={styles.inlineRow}>
             <CheckCircle2 size={16} color={colors.stEmpty} />
-            <Text style={[typography.smallBold, { color: colors.stEmptyInk }]}>
+            <Text style={[typography.smallBold, styles.flexText, { color: colors.stEmptyInk }]}>
               Đã hoàn tất thu tiền
               {paymentTx ? ` · ${getPaymentMethodLabel(paymentTx.phuong_thuc)}` : ''}
             </Text>
@@ -309,10 +336,28 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing[2],
   },
+  calcLabel: {
+    flex: 1,
+    flexShrink: 1,
+  },
+  calcValue: {
+    flexShrink: 0,
+    textAlign: 'right',
+  },
   totalRow: {
     paddingTop: spacing[2],
     borderTopWidth: 1,
     borderTopColor: colors.lineStrong,
+  },
+  totalValue: {
+    color: colors.primary,
+    flexShrink: 0,
+    maxWidth: '58%',
+    textAlign: 'right',
+  },
+  flexText: {
+    flex: 1,
+    flexShrink: 1,
   },
   paidBox: {
     backgroundColor: colors.stEmptySoft,

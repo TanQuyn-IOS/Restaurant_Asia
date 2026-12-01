@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -14,6 +14,7 @@ import { validateImportOrderInput, type ImportOrderInput } from '@/domain/ownerF
 import { formatVnd } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
 
 interface ImportStockModalProps {
   visible: boolean;
@@ -43,9 +44,12 @@ export function ImportStockModal({
   const [expiryDate, setExpiryDate] = useState(defaultExpiryDate());
   const [fundType, setFundType] = useState<'TienMat' | 'TaiKhoanNganHang'>('TaiKhoanNganHang');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const wasVisibleRef = useRef(false);
 
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!justOpened) return;
     const ing =
       snapshot.tbl_nguyen_lieu.find((n) => n.ma_nguyen_lieu === preselectedIngredientId) ??
       snapshot.tbl_nguyen_lieu[0];
@@ -111,6 +115,45 @@ export function ImportStockModal({
     onClose();
   };
 
+  const ingredientGroup = useMemo(
+    () => [
+      {
+        id: 'import-ingredient',
+        label: 'Nguyên liệu',
+        value: ingredientId,
+        onChange: handleSelectIngredient,
+        options: snapshot.tbl_nguyen_lieu.map((nl) => {
+          const low = nl.so_luong_ton_kho < nl.nguong_ton_toi_thieu;
+          return {
+            value: nl.ma_nguyen_lieu,
+            label: nl.ten_nguyen_lieu,
+            badgeText: `Tồn: ${nl.so_luong_ton_kho} ${nl.don_vi_tinh}`,
+            alertTone: low,
+          };
+        }),
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ingredientId, snapshot.tbl_nguyen_lieu, qtyText],
+  );
+
+  const supplierGroup = useMemo(
+    () => [
+      {
+        id: 'import-supplier',
+        label: 'Nhà cung cấp',
+        value: supplierId,
+        onChange: setSupplierId,
+        options: snapshot.tbl_nha_cung_cap.map((ncc) => ({
+          value: ncc.ma_nha_cung_cap,
+          label: ncc.ten_nha_cung_cap,
+          badgeText: ncc.ma_nha_cung_cap,
+        })),
+      },
+    ],
+    [supplierId, snapshot.tbl_nha_cung_cap],
+  );
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -127,57 +170,13 @@ export function ImportStockModal({
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Nguyên liệu nhập kho</Text>
-              <View style={styles.chipWrap}>
-                {snapshot.tbl_nguyen_lieu.map((nl) => {
-                  const active = ingredientId === nl.ma_nguyen_lieu;
-                  const low = nl.so_luong_ton_kho < nl.nguong_ton_toi_thieu;
-                  return (
-                    <Pressable
-                      key={nl.ma_nguyen_lieu}
-                      onPress={() => handleSelectIngredient(nl.ma_nguyen_lieu)}
-                      style={[
-                        styles.chip,
-                        low && !active && styles.chipLow,
-                        active && styles.chipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          typography.captionBold,
-                          low && !active && { color: colors.stServingInk },
-                          active && { color: colors.white },
-                        ]}
-                      >
-                        {nl.ten_nguyen_lieu} ({nl.so_luong_ton_kho} {nl.don_vi_tinh})
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Nhà cung cấp</Text>
-              <View style={styles.chipWrap}>
-                {snapshot.tbl_nha_cung_cap.map((ncc) => {
-                  const active = supplierId === ncc.ma_nha_cung_cap;
-                  return (
-                    <Pressable
-                      key={ncc.ma_nha_cung_cap}
-                      onPress={() => setSupplierId(ncc.ma_nha_cung_cap)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                        {ncc.ten_nha_cung_cap}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+          <ScrollView
+            nestedScrollEnabled
+            contentContainerStyle={styles.body}
+            keyboardShouldPersistTaps="handled"
+          >
+            <FilterSelectPanel summaryPrefix="Nguyên liệu nhập kho *" groups={ingredientGroup} />
+            <FilterSelectPanel summaryPrefix="Nhà cung cấp *" groups={supplierGroup} />
 
             <View style={styles.row}>
               <View style={styles.half}>
@@ -267,12 +266,18 @@ export function ImportStockModal({
 
             <View style={styles.summaryBox}>
               <View style={styles.summaryRow}>
-                <Text style={typography.small}>Tổng giá trị lô hàng</Text>
-                <Text style={typography.tabular}>{formatVnd(preview.totalAmount)}</Text>
+                <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
+                  Tổng giá trị lô hàng
+                </Text>
+                <Text style={[typography.tabular, { flexShrink: 0 }]}>
+                  {formatVnd(preview.totalAmount)}
+                </Text>
               </View>
               <View style={styles.summaryRow}>
-                <Text style={typography.small}>Ghi nợ nhà cung cấp</Text>
-                <Text style={[typography.tabular, { color: colors.stBookedInk }]}>
+                <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
+                  Ghi nợ nhà cung cấp
+                </Text>
+                <Text style={[typography.tabular, { flexShrink: 0, color: colors.stBookedInk }]}>
                   {formatVnd(preview.debtAmount)}
                 </Text>
               </View>

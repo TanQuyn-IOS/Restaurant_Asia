@@ -18,6 +18,8 @@ import { formatVnd } from '@/domain/businessRules';
 import { useMobileStore } from '@/store/useMobileStore';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { SkeletonLoader } from '@/components/ui/SkeletonLoader';
 import { ReadOnlyInvoiceView } from '@/components/domain/ReadOnlyInvoiceView';
 import { PaymentSheet } from '@/components/domain/PaymentSheet';
@@ -33,6 +35,7 @@ export default function CashierPosScreen() {
   const processReadOnlyInvoicePayment = useMobileStore((s) => s.processReadOnlyInvoicePayment);
 
   const [filter, setFilter] = useState<CashierFilter>('PENDING');
+  const [vatFilter, setVatFilter] = useState<'ALL' | 'VAT_ONLY'>('ALL');
   const [refreshing, setRefreshing] = useState(false);
   const [payingItem, setPayingItem] = useState<CashierInvoiceItem | null>(null);
   const [testingOrderId, setTestingOrderId] = useState<string | null>(null);
@@ -46,12 +49,52 @@ export default function CashierPosScreen() {
 
   const visibleInvoices = useMemo(
     () =>
-      allInvoices.filter((item) =>
-        filter === 'PENDING'
-          ? item.invoice.trang_thai_tt === 'ChoThanhToan'
-          : item.invoice.trang_thai_tt === 'DaThanhToan',
-      ),
-    [allInvoices, filter],
+      allInvoices.filter((item) => {
+        const matchState =
+          filter === 'PENDING'
+            ? item.invoice.trang_thai_tt === 'ChoThanhToan'
+            : item.invoice.trang_thai_tt === 'DaThanhToan';
+        if (!matchState) return false;
+        if (vatFilter === 'VAT_ONLY' && !item.invoice.xuat_vat && !item.khachDoan) return false;
+        return true;
+      }),
+    [allInvoices, filter, vatFilter],
+  );
+
+  const cashierFilterGroups = useMemo(
+    () => [
+      {
+        id: 'invoice-status',
+        label: 'Trạng thái thanh toán',
+        value: filter,
+        defaultValue: 'PENDING',
+        onChange: (v: string) => setFilter(v as CashierFilter),
+        options: [
+          {
+            value: 'PENDING',
+            label: 'Chờ thanh toán',
+            badgeText: `${stats.pendingCount}`,
+          },
+          {
+            value: 'PAID',
+            label: 'Đã thanh toán',
+            badgeText: `${stats.paidTransactionsCount}`,
+          },
+        ],
+      },
+      {
+        id: 'invoice-vat',
+        label: 'Loại chứng từ',
+        value: vatFilter,
+        defaultValue: 'ALL',
+        onChange: (v: string) => setVatFilter(v as 'ALL' | 'VAT_ONLY'),
+        options: [
+          { value: 'ALL', label: 'Mọi hóa đơn' },
+          { value: 'VAT_ONLY', label: 'Có xuất hóa đơn VAT / Đoàn' },
+        ],
+      },
+    ],
+    [filter, vatFilter, stats.pendingCount, stats.paidTransactionsCount],
   );
 
   const onRefresh = async () => {
@@ -72,6 +115,7 @@ export default function CashierPosScreen() {
 
   return (
     <ScrollView
+      nestedScrollEnabled
       style={styles.screen}
       contentContainerStyle={styles.container}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -80,7 +124,7 @@ export default function CashierPosScreen() {
       <View style={styles.header}>
         <View style={styles.inlineRow}>
           <ShieldCheck size={20} color={colors.stBilling} />
-          <Text style={typography.h1}>Quầy Thu ngân POS</Text>
+          <Text style={[typography.h1, { flex: 1 }]}>Quầy Thu ngân POS</Text>
         </View>
         <Text style={[typography.caption, { color: colors.inkMuted }]}>
           Hóa đơn khóa cứng chế độ Chỉ đọc (FR-17). Đối trừ tiền cọc, chiết khấu VIP, VAT 8% và ghi
@@ -118,29 +162,19 @@ export default function CashierPosScreen() {
         </View>
       </View>
 
-      {/* Bộ lọc Chờ thanh toán / Đã thanh toán */}
-      <View style={styles.segmentRow}>
-        <Pressable
-          onPress={() => setFilter('PENDING')}
-          style={[styles.segmentBtn, filter === 'PENDING' && styles.segmentBtnActive]}
-          accessibilityRole="button"
-        >
-          <Text style={[typography.smallBold, filter === 'PENDING' && { color: colors.white }]}>
-            Chờ thanh toán ({stats.pendingCount})
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setFilter('PAID')}
-          style={[styles.segmentBtn, filter === 'PAID' && styles.segmentBtnActive]}
-          accessibilityRole="button"
-        >
-          <Text style={[typography.smallBold, filter === 'PAID' && { color: colors.white }]}>
-            Đã thanh toán ({stats.paidTransactionsCount})
-          </Text>
-        </Pressable>
-      </View>
+      {/* Panel Chọn & Lọc hóa đơn thu gọn */}
+      <FilterSelectPanel
+        summaryPrefix="Chọn & lọc hóa đơn POS"
+        panelTitle="LỌC TRẠNG THÁI & CHỨNG TỪ HÓA ĐƠN"
+        groups={cashierFilterGroups}
+        resultCountLabel={`${visibleInvoices.length} HĐ`}
+        onResetAll={() => {
+          setFilter('PENDING');
+          setVatFilter('ALL');
+        }}
+      />
 
-      {/* Danh sách hóa đơn */}
+      {/* Khung cuộn danh sách hóa đơn */}
       {!hasLoadedSnapshot ? (
         <SkeletonLoader lines={3} height={160} />
       ) : visibleInvoices.length === 0 ? (
@@ -160,7 +194,11 @@ export default function CashierPosScreen() {
           onAction={onRefresh}
         />
       ) : (
-        <View style={styles.list}>
+        <ScrollableFrame
+          title="KHUNG HÓA ĐƠN THU NGÂN"
+          itemCount={visibleInvoices.length}
+          maxHeight={520}
+        >
           {visibleInvoices.map((item) => (
             <ReadOnlyInvoiceView
               key={item.invoice.ma_hoa_don}
@@ -172,7 +210,7 @@ export default function CashierPosScreen() {
               onOpenPayment={() => setPayingItem(item)}
             />
           ))}
-        </View>
+        </ScrollableFrame>
       )}
 
       <PaymentSheet

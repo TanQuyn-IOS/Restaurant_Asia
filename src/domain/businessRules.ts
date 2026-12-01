@@ -314,7 +314,7 @@ export function getKdsSortedQueue(snapshot: DatabaseSnapshot, nowMs = Date.now()
       continue;
     }
     const order = orderMap.get(item.ma_order);
-    if (!order || order.trang_thai_order === 'DaGiaiPhong') {
+    if (!order || order.trang_thai_order !== 'DangPhucVu') {
       continue;
     }
 
@@ -404,9 +404,9 @@ export function canOperateFloorRole(role: RoleCode | undefined | null): boolean 
   return role === 'Owner' || role === 'Manager' || role === 'Waitstaff';
 }
 
-/** Vai trò được phép cập nhật trạng thái món trên Bếp KDS hoặc bật/tắt Còn món/Hết món. */
+/** Vai trò được phép cập nhật trạng thái món trên Bếp KDS hoặc bật/tắt Còn món/Hết món (khớp Web kdsHelpers.ts). */
 export function canOperateKdsRole(role: RoleCode | undefined | null): boolean {
-  return role === 'Kitchen' || role === 'Waitstaff' || role === 'Manager' || role === 'Owner';
+  return role === 'Kitchen' || role === 'Manager' || role === 'Owner';
 }
 
 /**
@@ -432,6 +432,13 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
   const dt = new Date(year, month - 1, day);
   return dt.getFullYear() === year && dt.getMonth() === month - 1 && dt.getDate() === day;
+}
+
+/** Kiểm tra chuỗi ngày chuẩn MySQL `YYYY-MM-DD` có tồn tại thực tế trên lịch (chặn `2026-02-31`). */
+export function isValidIsoDateString(raw: string): boolean {
+  const match = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return false;
+  return isValidCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
 }
 
 /**

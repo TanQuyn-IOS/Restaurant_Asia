@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { CalendarClock, Clock, LogIn, LogOut, MapPin, Plus } from 'lucide-react-native';
 import type { DatabaseSnapshot, PhanCongCa } from '@/types/database';
@@ -6,6 +6,8 @@ import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge, type BadgeTone } from '@/components/ui/StatusBadge';
 
 interface ShiftScheduleSectionProps {
@@ -32,6 +34,11 @@ export function ShiftScheduleSection({
   onOpenAssignModal,
 }: ShiftScheduleSectionProps) {
   const [onlyMine, setOnlyMine] = useState(!canManageShifts);
+  const [areaFilter, setAreaFilter] = useState<string>('ALL');
+
+  useEffect(() => {
+    setOnlyMine(!canManageShifts);
+  }, [canManageShifts]);
 
   const staffMap = useMemo(
     () => new Map(snapshot.tbl_nhan_vien.map((nv) => [nv.ma_nhan_vien, nv])),
@@ -47,45 +54,74 @@ export function ShiftScheduleSection({
   );
 
   const visibleShifts = useMemo(() => {
-    const list =
-      onlyMine && currentStaffId
-        ? snapshot.tbl_phan_cong_ca.filter((pc) => pc.ma_nhan_vien === currentStaffId)
-        : snapshot.tbl_phan_cong_ca;
+    const list = snapshot.tbl_phan_cong_ca.filter((pc) => {
+      if (onlyMine && currentStaffId && pc.ma_nhan_vien !== currentStaffId) return false;
+      if (areaFilter !== 'ALL' && pc.ma_khu_vuc_truc !== areaFilter) return false;
+      return true;
+    });
     return [...list].sort((a, b) => b.ngay_lam_viec.localeCompare(a.ngay_lam_viec));
-  }, [snapshot.tbl_phan_cong_ca, onlyMine, currentStaffId]);
+  }, [snapshot.tbl_phan_cong_ca, onlyMine, currentStaffId, areaFilter]);
+
+  const shiftFilterGroups = useMemo(
+    () => [
+      {
+        id: 'shift-scope',
+        label: 'Phạm vi nhân sự',
+        value: onlyMine ? 'MINE' : 'ALL',
+        defaultValue: !canManageShifts ? 'MINE' : 'ALL',
+        onChange: (val: string) => setOnlyMine(val === 'MINE'),
+        options: [
+          {
+            value: 'ALL',
+            label: 'Tất cả nhân sự',
+            badgeText: `${snapshot.tbl_phan_cong_ca.length} ca`,
+          },
+          { value: 'MINE', label: 'Chỉ ca của tôi' },
+        ],
+      },
+      {
+        id: 'shift-area',
+        label: 'Khu vực trực',
+        value: areaFilter,
+        defaultValue: 'ALL',
+        onChange: setAreaFilter,
+        options: [
+          { value: 'ALL', label: 'Mọi khu vực' },
+          ...snapshot.tbl_khu_vuc.map((kv) => ({
+            value: kv.ma_khu_vuc,
+            label: kv.ten_khu_vuc.split('(')[0].trim(),
+          })),
+        ],
+      },
+    ],
+    [onlyMine, canManageShifts, snapshot.tbl_phan_cong_ca.length, areaFilter, snapshot.tbl_khu_vuc],
+  );
 
   return (
     <View style={styles.container}>
-      <View style={styles.toolbar}>
-        <View style={styles.filterPills}>
-          <Pressable
-            onPress={() => setOnlyMine(false)}
-            style={[styles.pill, !onlyMine && styles.pillActive]}
-          >
-            <Text style={[typography.captionBold, !onlyMine && { color: colors.white }]}>
-              Tất cả ({snapshot.tbl_phan_cong_ca.length})
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => setOnlyMine(true)}
-            style={[styles.pill, onlyMine && styles.pillActive]}
-          >
-            <Text style={[typography.captionBold, onlyMine && { color: colors.white }]}>
-              Ca của tôi
-            </Text>
-          </Pressable>
-        </View>
-
-        {canManageShifts ? (
+      {canManageShifts ? (
+        <View style={styles.toolbar}>
+          <Text style={[typography.smallBold, { flex: 1 }]}>Quản lý & phân ca trực</Text>
           <AppButton
-            label="Phân ca"
+            label="Phân ca mới"
             variant="primary"
             compact
             icon={<Plus size={15} color={colors.white} />}
             onPress={onOpenAssignModal}
           />
-        ) : null}
-      </View>
+        </View>
+      ) : null}
+
+      <FilterSelectPanel
+        summaryPrefix="Chọn & lọc ca trực"
+        panelTitle="LỌC PHẠM VI & KHU VỰC CA TRỰC"
+        groups={shiftFilterGroups}
+        resultCountLabel={`${visibleShifts.length} ca`}
+        onResetAll={() => {
+          setOnlyMine(!canManageShifts);
+          setAreaFilter('ALL');
+        }}
+      />
 
       {visibleShifts.length === 0 ? (
         <EmptyState
@@ -93,14 +129,21 @@ export function ShiftScheduleSection({
           title="Chưa có lịch trực phù hợp"
           description={
             onlyMine
-              ? 'Bạn chưa có ca trực nào được phân công. Chuyển sang "Tất cả" để xem lịch toàn nhà hàng.'
-              : 'Chưa có lịch phân công ca nào trong hệ thống.'
+              ? 'Bạn chưa có ca trực nào được phân công hoặc khớp khu vực lọc.'
+              : 'Chưa có lịch phân công ca nào khớp bộ lọc hiện tại.'
           }
-          actionLabel={onlyMine ? 'Xem tất cả ca' : undefined}
-          onAction={onlyMine ? () => setOnlyMine(false) : undefined}
+          actionLabel="Xem toàn bộ ca"
+          onAction={() => {
+            setOnlyMine(false);
+            setAreaFilter('ALL');
+          }}
         />
       ) : (
-        <View style={styles.list}>
+        <ScrollableFrame
+          title="KHUNG LỊCH PHÂN CA & CHẤM CÔNG"
+          itemCount={visibleShifts.length}
+          maxHeight={430}
+        >
           {visibleShifts.map((pc) => {
             const nv = staffMap.get(pc.ma_nhan_vien);
             const ca = shiftMap.get(pc.ma_ca);
@@ -141,7 +184,7 @@ export function ShiftScheduleSection({
                 <View style={styles.detailBox}>
                   <View style={styles.inlineRow}>
                     <Clock size={14} color={colors.inkSoft} />
-                    <Text style={typography.smallMedium}>
+                    <Text style={[typography.smallMedium, { flex: 1 }]}>
                       {ca
                         ? `${ca.ten_ca} (${ca.gio_bat_dau.slice(0, 5)}–${ca.gio_ket_thuc.slice(0, 5)})`
                         : pc.ma_ca}
@@ -149,7 +192,7 @@ export function ShiftScheduleSection({
                   </View>
                   <View style={styles.inlineRow}>
                     <MapPin size={14} color={colors.inkMuted} />
-                    <Text style={typography.caption}>
+                    <Text style={[typography.caption, { flex: 1 }]}>
                       Khu vực trực: {area?.ten_khu_vuc ?? pc.ma_khu_vuc_truc ?? 'Toàn sảnh'}
                     </Text>
                   </View>
@@ -193,7 +236,7 @@ export function ShiftScheduleSection({
               </AppCard>
             );
           })}
-        </View>
+        </ScrollableFrame>
       )}
     </View>
   );
@@ -210,7 +253,9 @@ const styles = StyleSheet.create({
     gap: spacing[2],
   },
   filterPills: {
+    flex: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing[2],
   },
   pill: {

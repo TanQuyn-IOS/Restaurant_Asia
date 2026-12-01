@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Award,
   BellRing,
@@ -36,6 +37,8 @@ import { colors, fonts, radius, shadows, spacing, touchTarget, typeScale, typogr
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { DishCard } from '@/components/domain/DishCard';
 import { CartSheetModal, type CartDraftItem } from '@/components/domain/CartSheetModal';
@@ -59,6 +62,7 @@ const CUISINE_FILTERS: { id: 'ALL' | CuisineSchool; label: string }[] = [
  */
 export default function GuestQrTableScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ tableId: string }>();
   const tableId = decodeURIComponent(String(params.tableId || ''));
 
@@ -71,6 +75,7 @@ export default function GuestQrTableScreen() {
 
   const [activeTab, setActiveTab] = useState<GuestTab>('menu');
   const [selectedCuisine, setSelectedCuisine] = useState<'ALL' | CuisineSchool>('ALL');
+  const [onlyAvailable, setOnlyAvailable] = useState<'ALL' | 'AVAILABLE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<CartDraftItem[]>([]);
   const [cartVisible, setCartVisible] = useState(false);
@@ -113,6 +118,7 @@ export default function GuestQrTableScreen() {
     const q = searchQuery.trim().toLowerCase();
     return snapshot.tbl_mon_an.filter((dish) => {
       if (dish.trang_thai_mon === 'TamNgung') return false;
+      if (onlyAvailable === 'AVAILABLE' && dish.trang_thai_mon !== 'ConMon') return false;
       if (selectedCuisine !== 'ALL') {
         const school = categorySchoolMap.get(dish.ma_danh_muc);
         if (school !== selectedCuisine) return false;
@@ -122,7 +128,35 @@ export default function GuestQrTableScreen() {
       }
       return true;
     });
-  }, [snapshot.tbl_mon_an, selectedCuisine, searchQuery, categorySchoolMap]);
+  }, [snapshot.tbl_mon_an, selectedCuisine, onlyAvailable, searchQuery, categorySchoolMap]);
+
+  const menuFilterGroups = useMemo(
+    () => [
+      {
+        id: 'cuisine',
+        label: 'Trường phái ẩm thực',
+        value: selectedCuisine,
+        defaultValue: 'ALL',
+        onChange: (val: string) => setSelectedCuisine(val as 'ALL' | CuisineSchool),
+        options: CUISINE_FILTERS.map((c) => ({
+          value: c.id,
+          label: c.id === 'ALL' ? 'Tất cả trường phái' : c.label,
+        })),
+      },
+      {
+        id: 'avail',
+        label: 'Tình trạng phục vụ',
+        value: onlyAvailable,
+        defaultValue: 'ALL',
+        onChange: (val: string) => setOnlyAvailable(val as 'ALL' | 'AVAILABLE'),
+        options: [
+          { value: 'ALL', label: 'Tất cả món' },
+          { value: 'AVAILABLE', label: 'Chỉ món đang còn' },
+        ],
+      },
+    ],
+    [selectedCuisine, onlyAvailable],
+  );
 
   const orderItems = useMemo(() => {
     if (!activeOrder) return [];
@@ -300,22 +334,33 @@ export default function GuestQrTableScreen() {
       </View>
 
       <ScrollView
+        nestedScrollEnabled
         style={styles.body}
         contentContainerStyle={styles.bodyContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
       >
         {!canOrder ? (
-          <AppCard accentColor={colors.stBooked} warm style={styles.noticeCard}>
+          <AppCard
+            accentColor={
+              activeOrder?.trang_thai_order === 'DaThanhToan' ? colors.stEmpty : colors.stBooked
+            }
+            warm
+            style={styles.noticeCard}
+          >
             <Text style={typography.smallBold}>
-              {activeOrder?.trang_thai_order === 'ChoThanhToan'
-                ? 'Bàn đã chốt Bill chờ thanh toán'
-                : 'Bàn chưa được nhân viên mở phiên phục vụ'}
+              {activeOrder?.trang_thai_order === 'DaThanhToan'
+                ? 'Bàn đã thanh toán hoàn tất'
+                : activeOrder?.trang_thai_order === 'ChoThanhToan'
+                  ? 'Bàn đã chốt Bill chờ thanh toán'
+                  : 'Bàn chưa được nhân viên mở phiên phục vụ'}
             </Text>
             <Text style={typography.small}>
-              {activeOrder?.trang_thai_order === 'ChoThanhToan'
-                ? 'Bạn có thể xem lại danh sách món và bảng tạm tính ở tab "Đã gọi", hoặc bấm Hỗ trợ nếu cần gặp phục vụ.'
-                : 'Bạn vẫn xem được thực đơn ngay lúc này. Bấm nút bên dưới để gọi phục vụ mở bàn ngay.'}
+              {activeOrder?.trang_thai_order === 'DaThanhToan'
+                ? 'Cảm ơn quý khách đã dùng bữa tại Atelier d\'Asie! Nhân viên sẽ sớm dọn bàn.'
+                : activeOrder?.trang_thai_order === 'ChoThanhToan'
+                  ? 'Bạn có thể xem lại danh sách món và bảng tạm tính ở tab "Đã gọi", hoặc bấm Hỗ trợ nếu cần gặp phục vụ.'
+                  : 'Bạn vẫn xem được thực đơn ngay lúc này. Bấm nút bên dưới để gọi phục vụ mở bàn ngay.'}
             </Text>
             {!activeOrder ? (
               <AppButton
@@ -347,26 +392,16 @@ export default function GuestQrTableScreen() {
               />
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.cuisineRow}
-            >
-              {CUISINE_FILTERS.map((c) => {
-                const active = selectedCuisine === c.id;
-                return (
-                  <Pressable
-                    key={c.id}
-                    onPress={() => setSelectedCuisine(c.id)}
-                    style={[styles.cuisineChip, active && styles.cuisineChipActive]}
-                  >
-                    <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                      {c.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+            <FilterSelectPanel
+              summaryPrefix="Chọn & lọc thực đơn"
+              panelTitle="LỌC TRƯỜNG PHÁI ẨM THỰC & TÌNH TRẠNG"
+              groups={menuFilterGroups}
+              resultCountLabel={`${filteredDishes.length} món`}
+              onResetAll={() => {
+                setSelectedCuisine('ALL');
+                setOnlyAvailable('ALL');
+              }}
+            />
 
             {filteredDishes.length === 0 ? (
               <EmptyState
@@ -376,11 +411,17 @@ export default function GuestQrTableScreen() {
                 actionLabel="Xem toàn bộ thực đơn"
                 onAction={() => {
                   setSelectedCuisine('ALL');
+                  setOnlyAvailable('ALL');
                   setSearchQuery('');
                 }}
               />
             ) : (
-              <View style={styles.dishList}>
+              <ScrollableFrame
+                title="KHUNG THỰC ĐƠN GỌI MÓN"
+                itemCount={filteredDishes.length}
+                maxHeight={470}
+                scrollHintThreshold={3}
+              >
                 {filteredDishes.map((dish) => {
                   const inCart = cart.find((c) => c.dish.ma_mon_an === dish.ma_mon_an);
                   return (
@@ -394,7 +435,7 @@ export default function GuestQrTableScreen() {
                     />
                   );
                 })}
-              </View>
+              </ScrollableFrame>
             )}
           </View>
         ) : null}
@@ -403,10 +444,12 @@ export default function GuestQrTableScreen() {
           <View style={styles.section}>
             {billCalc ? (
               <AppCard accentColor={colors.gold} style={styles.billCard}>
-                <View style={styles.rowBetween}>
-                  <View style={styles.inlineRow}>
+                <View style={styles.rowBetweenTop}>
+                  <View style={styles.inlineRowFlex}>
                     <ReceiptText size={18} color={colors.gold} />
-                    <Text style={typography.h3}>Tạm tính món đã hoàn thành</Text>
+                    <Text style={[typography.h3, styles.flexText]}>
+                      Tạm tính món đã hoàn thành
+                    </Text>
                   </View>
                   <StatusBadge
                     label={`${billCalc.completedItemsCount} xong / ${billCalc.pendingItemsCount} đang làm`}
@@ -416,36 +459,45 @@ export default function GuestQrTableScreen() {
 
                 <View style={styles.billLines}>
                   <View style={styles.rowBetween}>
-                    <Text style={typography.small}>Tiền món đã lên bếp xong</Text>
-                    <Text style={typography.tabular}>{formatVnd(billCalc.tongTienMonHoanThanh)}</Text>
+                    <Text style={[typography.small, styles.flexText]}>Tiền món đã lên bếp xong</Text>
+                    <Text style={[typography.tabular, styles.valueRight]}>
+                      {formatVnd(billCalc.tongTienMonHoanThanh)}
+                    </Text>
                   </View>
                   {billCalc.tienGiamGia > 0 ? (
                     <View style={styles.rowBetween}>
-                      <Text style={[typography.small, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.small, styles.flexText, { color: colors.stEmptyInk }]}>
                         Ưu đãi VIP ({Math.round(billCalc.tyLeGiamVip * 100)}%)
                       </Text>
-                      <Text style={[typography.tabular, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.tabular, styles.valueRight, { color: colors.stEmptyInk }]}>
                         -{formatVnd(billCalc.tienGiamGia)}
                       </Text>
                     </View>
                   ) : null}
                   <View style={styles.rowBetween}>
-                    <Text style={typography.small}>Thuế GTGT (VAT 8%)</Text>
-                    <Text style={typography.tabular}>{formatVnd(billCalc.tienThueVat)}</Text>
+                    <Text style={[typography.small, styles.flexText]}>Thuế GTGT (VAT 8%)</Text>
+                    <Text style={[typography.tabular, styles.valueRight]}>
+                      {formatVnd(billCalc.tienThueVat)}
+                    </Text>
                   </View>
                   {billCalc.tienCocTru > 0 ? (
                     <View style={styles.rowBetween}>
-                      <Text style={[typography.small, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.small, styles.flexText, { color: colors.stEmptyInk }]}>
                         Trừ tiền đặt cọc
                       </Text>
-                      <Text style={[typography.tabular, { color: colors.stEmptyInk }]}>
+                      <Text style={[typography.tabular, styles.valueRight, { color: colors.stEmptyInk }]}>
                         -{formatVnd(billCalc.tienCocTru)}
                       </Text>
                     </View>
                   ) : null}
                   <View style={[styles.rowBetween, styles.totalDivider]}>
-                    <Text style={typography.bodyMedium}>Tổng tạm tính</Text>
-                    <Text style={[typography.metric, { color: colors.primary }]}>
+                    <Text style={[typography.bodyMedium, styles.flexText]}>Tổng tạm tính</Text>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
+                      style={[typography.metric, styles.totalMetric]}
+                    >
                       {formatVnd(billCalc.tongTienPhaiTra)}
                     </Text>
                   </View>
@@ -462,40 +514,46 @@ export default function GuestQrTableScreen() {
                 onAction={() => setActiveTab('menu')}
               />
             ) : (
-              orderItems.map((item) => {
-                const dish = dishMap.get(item.ma_mon_an);
-                const parsedNote = parseTableOriginNote(item.ghi_chu_mon);
-                const tone =
-                  item.trang_thai_mon === 'DaPhucVu'
-                    ? 'empty'
-                    : item.trang_thai_mon === 'HoanThanh'
-                      ? 'gold'
-                      : item.trang_thai_mon === 'DangCheBien'
-                        ? 'billing'
-                        : 'info';
-                return (
-                  <AppCard key={item.ma_chi_tiet_order} style={styles.trackItem}>
-                    <View style={styles.rowBetween}>
-                      <Text style={[typography.smallBold, { flex: 1 }]}>
-                        {dish?.ten_mon_an ?? item.ma_mon_an} ×{item.so_luong}
-                      </Text>
-                      <StatusBadge label={getOrderItemStatusLabel(item.trang_thai_mon)} tone={tone} />
-                    </View>
-                    <View style={styles.rowBetween}>
-                      <Text style={typography.caption}>
-                        Lượt #{item.lan_goi} · Cay cấp {item.muc_do_cay_yc} ·{' '}
-                        {item.thoi_gian_goi.slice(11, 16)}
-                      </Text>
-                      <Text style={typography.tabular}>
-                        {formatVnd(item.don_gia_thoi_diem * item.so_luong)}
-                      </Text>
-                    </View>
-                    {parsedNote.cleanNote ? (
-                      <Text style={typography.caption}>Ghi chú: {parsedNote.cleanNote}</Text>
-                    ) : null}
-                  </AppCard>
-                );
-              })
+              <ScrollableFrame
+                title="KHUNG TIẾN ĐỘ MÓN ĐÃ GỌI"
+                itemCount={orderItems.length}
+                maxHeight={390}
+              >
+                {orderItems.map((item) => {
+                  const dish = dishMap.get(item.ma_mon_an);
+                  const parsedNote = parseTableOriginNote(item.ghi_chu_mon);
+                  const tone =
+                    item.trang_thai_mon === 'DaPhucVu'
+                      ? 'empty'
+                      : item.trang_thai_mon === 'HoanThanh'
+                        ? 'gold'
+                        : item.trang_thai_mon === 'DangCheBien'
+                          ? 'billing'
+                          : 'info';
+                  return (
+                    <AppCard key={item.ma_chi_tiet_order} style={styles.trackItem}>
+                      <View style={styles.rowBetween}>
+                        <Text style={[typography.smallBold, { flex: 1 }]}>
+                          {dish?.ten_mon_an ?? item.ma_mon_an} ×{item.so_luong}
+                        </Text>
+                        <StatusBadge label={getOrderItemStatusLabel(item.trang_thai_mon)} tone={tone} />
+                      </View>
+                      <View style={styles.rowBetween}>
+                        <Text style={[typography.caption, styles.flexText]}>
+                          Lượt #{item.lan_goi} · Cay cấp {item.muc_do_cay_yc} ·{' '}
+                          {item.thoi_gian_goi.slice(11, 16)}
+                        </Text>
+                        <Text style={[typography.tabular, styles.valueRight]}>
+                          {formatVnd(item.don_gia_thoi_diem * item.so_luong)}
+                        </Text>
+                      </View>
+                      {parsedNote.cleanNote ? (
+                        <Text style={typography.caption}>Ghi chú: {parsedNote.cleanNote}</Text>
+                      ) : null}
+                    </AppCard>
+                  );
+                })}
+              </ScrollableFrame>
             )}
           </View>
         ) : null}
@@ -531,8 +589,10 @@ export default function GuestQrTableScreen() {
 
               {memberResult ? (
                 <View style={styles.memberBox}>
-                  <View style={styles.rowBetween}>
-                    <Text style={typography.smallBold}>{memberResult.ho_ten}</Text>
+                  <View style={styles.rowBetweenTop}>
+                    <Text style={[typography.smallBold, styles.flexText]}>
+                      {memberResult.ho_ten}
+                    </Text>
                     <StatusBadge
                       label={`Hạng ${memberResult.hang_the} (-${memberResult.discountPercent}%)`}
                       tone="gold"
@@ -556,7 +616,7 @@ export default function GuestQrTableScreen() {
 
             <AppCard warm style={styles.memberCard}>
               <View style={styles.rowBetween}>
-                <Text style={typography.h3}>Yêu cầu hỗ trợ đã gửi</Text>
+                <Text style={[typography.h3, styles.flexText]}>Yêu cầu hỗ trợ đã gửi</Text>
                 <AppButton
                   label="Gọi hỗ trợ mới"
                   variant="secondary"
@@ -570,27 +630,38 @@ export default function GuestQrTableScreen() {
                   lúc nào.
                 </Text>
               ) : (
-                tableRequests.slice(0, 5).map((req) => (
-                  <View key={req.ma_yeu_cau} style={styles.reqRow}>
-                    <View style={styles.inlineRow}>
-                      {req.trang_thai_xu_ly === 'DaHoanTat' ? (
-                        <CheckCircle2 size={16} color={colors.stEmpty} />
-                      ) : (
-                        <Clock size={16} color={colors.stBooked} />
-                      )}
-                      <View>
-                        <Text style={typography.smallMedium}>
-                          {getGuestRequestLabel(req.loai_yeu_cau)}
-                        </Text>
-                        <Text style={typography.caption}>{req.thoi_gian_gui.slice(11, 16)}</Text>
+                <ScrollableFrame
+                  tone="plain"
+                  maxHeight={220}
+                  contentPadding={spacing[2]}
+                  contentGap={0}
+                  itemCount={tableRequests.length}
+                >
+                  {tableRequests.map((req, idx) => (
+                    <View
+                      key={req.ma_yeu_cau}
+                      style={[styles.reqRow, idx === 0 && { borderTopWidth: 0 }]}
+                    >
+                      <View style={styles.inlineRowFlex}>
+                        {req.trang_thai_xu_ly === 'DaHoanTat' ? (
+                          <CheckCircle2 size={16} color={colors.stEmpty} />
+                        ) : (
+                          <Clock size={16} color={colors.stBooked} />
+                        )}
+                        <View style={styles.flexText}>
+                          <Text style={typography.smallMedium}>
+                            {getGuestRequestLabel(req.loai_yeu_cau)}
+                          </Text>
+                          <Text style={typography.caption}>{req.thoi_gian_gui.slice(11, 16)}</Text>
+                        </View>
                       </View>
+                      <StatusBadge
+                        label={req.trang_thai_xu_ly === 'DaHoanTat' ? 'Đã xử lý' : 'Đang chờ'}
+                        tone={req.trang_thai_xu_ly === 'DaHoanTat' ? 'empty' : 'booked'}
+                      />
                     </View>
-                    <StatusBadge
-                      label={req.trang_thai_xu_ly === 'DaHoanTat' ? 'Đã xử lý' : 'Đang chờ'}
-                      tone={req.trang_thai_xu_ly === 'DaHoanTat' ? 'empty' : 'booked'}
-                    />
-                  </View>
-                ))
+                  ))}
+                </ScrollableFrame>
               )}
             </AppCard>
           </View>
@@ -599,30 +670,33 @@ export default function GuestQrTableScreen() {
 
       {/* Thanh giỏ hàng nổi ở cạnh dưới khi khách đã chọn món */}
       {cartTotalQty > 0 && activeTab === 'menu' ? (
-        <View style={styles.cartBarWrap}>
+        <View style={[styles.cartBarWrap, { bottom: Math.max(insets.bottom, spacing[3]) + 4 }]}>
           <Pressable
             onPress={() => setCartVisible(true)}
             style={styles.cartBar}
             accessibilityRole="button"
             accessibilityLabel="Xem giỏ hàng gọi món"
           >
-            <View style={styles.inlineRow}>
+            <View style={styles.inlineRowFlex}>
               <View style={styles.cartBadge}>
                 <ShoppingBag size={16} color={colors.primary} />
                 <Text style={[typography.captionBold, { color: colors.primary }]}>
                   {cartTotalQty}
                 </Text>
               </View>
-              <View>
-                <Text style={[typography.smallBold, { color: colors.white }]}>
+              <View style={styles.flexText}>
+                <Text numberOfLines={1} style={[typography.smallBold, { color: colors.white }]}>
                   Xem giỏ & Gửi Bếp
                 </Text>
-                <Text style={[typography.caption, { color: colors.primarySoft }]}>
+                <Text
+                  numberOfLines={1}
+                  style={[typography.caption, { color: colors.primarySoft }]}
+                >
                   Chỉnh độ cay & ghi chú từng món
                 </Text>
               </View>
             </View>
-            <Text style={[typography.tabular, { color: colors.white }]}>
+            <Text style={[typography.tabular, styles.valueRight, { color: colors.white }]}>
               {formatVnd(cartTotalAmount)}
             </Text>
           </Pressable>
@@ -801,10 +875,37 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing[2],
   },
+  rowBetweenTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: spacing[2],
+  },
   inlineRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
+  },
+  inlineRowFlex: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+  },
+  flexText: {
+    flex: 1,
+    flexShrink: 1,
+  },
+  valueRight: {
+    flexShrink: 0,
+    textAlign: 'right',
+  },
+  totalMetric: {
+    color: colors.primary,
+    flexShrink: 0,
+    maxWidth: '58%',
+    textAlign: 'right',
   },
   memberCard: {
     gap: spacing[3],

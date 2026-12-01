@@ -66,7 +66,7 @@ export function GuestSupportModal({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
               <Text style={typography.h2}>Gọi hỗ trợ tại bàn</Text>
               <Text style={typography.caption}>{tableName} · Tín hiệu gửi thẳng đến Phục vụ</Text>
             </View>

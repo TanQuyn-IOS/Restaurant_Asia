@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -17,12 +17,15 @@ import { safeGoBack } from '@/services/navigation';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 export default function QrScanScreen() {
   const router = useRouter();
   const authUser = useMobileStore((s) => s.authUser);
   const tables = useMobileStore((s) => s.snapshot.tbl_ban);
+  const areas = useMobileStore((s) => s.snapshot.tbl_khu_vuc);
   const setQrLockedTableId = useMobileStore((s) => s.setQrLockedTableId);
   const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
 
@@ -30,7 +33,34 @@ export default function QrScanScreen() {
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [scannedOnce, setScannedOnce] = useState(false);
   const [manualCode, setManualCode] = useState('');
+  const [areaFilter, setAreaFilter] = useState('ALL');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const visibleTables = useMemo(
+    () => (areaFilter === 'ALL' ? tables : tables.filter((b) => b.ma_khu_vuc === areaFilter)),
+    [tables, areaFilter],
+  );
+
+  const areaFilterGroups = useMemo(
+    () => [
+      {
+        id: 'scan-area',
+        label: 'Khu vực bàn',
+        value: areaFilter,
+        defaultValue: 'ALL',
+        onChange: setAreaFilter,
+        options: [
+          { value: 'ALL', label: 'Tất cả khu vực', badgeText: `${tables.length} bàn` },
+          ...areas.map((kv) => ({
+            value: kv.ma_khu_vuc,
+            label: kv.ten_khu_vuc.split('(')[0].trim(),
+            badgeText: `${tables.filter((b) => b.ma_khu_vuc === kv.ma_khu_vuc).length} bàn`,
+          })),
+        ],
+      },
+    ],
+    [areaFilter, areas, tables],
+  );
 
   const enterTablePortal = (rawInput: string) => {
     setErrorMsg(null);
@@ -62,6 +92,7 @@ export default function QrScanScreen() {
 
   return (
     <ScrollView
+      nestedScrollEnabled
       style={styles.screen}
       contentContainerStyle={styles.container}
       keyboardShouldPersistTaps="handled"
@@ -156,7 +187,9 @@ export default function QrScanScreen() {
       {/* Chọn nhanh bàn đang có từ máy chủ */}
       <AppCard warm style={styles.quickCard}>
         <View style={styles.quickHeader}>
-          <Text style={typography.smallBold}>Chọn nhanh bàn (hỗ trợ demo & máy ảo)</Text>
+          <Text style={[typography.smallBold, { flex: 1 }]}>
+            Chọn nhanh bàn (hỗ trợ demo & máy ảo)
+          </Text>
           {tables.length === 0 ? (
             <Pressable onPress={() => refreshStateFromServer(false)}>
               <Text style={[typography.captionBold, { color: colors.primary }]}>Tải lại bàn</Text>
@@ -164,8 +197,23 @@ export default function QrScanScreen() {
           ) : null}
         </View>
 
-        <View style={styles.tableList}>
-          {tables.map((b) => {
+        {areas.length > 0 ? (
+          <FilterSelectPanel
+            summaryPrefix="Lọc khu vực bàn"
+            groups={areaFilterGroups}
+            resultCountLabel={`${visibleTables.length} bàn`}
+            onResetAll={() => setAreaFilter('ALL')}
+          />
+        ) : null}
+
+        <ScrollableFrame
+          title="DANH SÁCH BÀN"
+          itemCount={visibleTables.length}
+          maxHeight={280}
+          contentGap={spacing[2]}
+          contentPadding={spacing[2]}
+        >
+          {visibleTables.map((b) => {
             const tone =
               b.trang_thai_ban === 'DangPhucVu'
                 ? 'serving'
@@ -180,7 +228,7 @@ export default function QrScanScreen() {
                 onPress={() => enterTablePortal(b.ma_ban)}
                 style={styles.tableRow}
               >
-                <View>
+                <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
                   <Text style={typography.smallBold}>
                     {b.ten_ban} ({b.ma_ban})
                   </Text>
@@ -192,7 +240,7 @@ export default function QrScanScreen() {
               </Pressable>
             );
           })}
-        </View>
+        </ScrollableFrame>
       </AppCard>
     </ScrollView>
   );

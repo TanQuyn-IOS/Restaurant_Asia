@@ -109,6 +109,9 @@ export function applyTransferOrMergeTable(
     );
     if (order) {
       order.ma_ban = dich.ma_ban;
+      if (dich.loai_ban === 'VIP') {
+        order.vip_flag = true;
+      }
     }
 
     next.tbl_ban.forEach((b) => {
@@ -208,6 +211,16 @@ export function applyTransferOrMergeTable(
         }
       }
     });
+
+    if (dichOrder.vip_flag || dich.loai_ban === 'VIP') {
+      masterOrder.vip_flag = true;
+    }
+    if (!masterOrder.ma_khach_hang && dichOrder.ma_khach_hang) {
+      masterOrder.ma_khach_hang = dichOrder.ma_khach_hang;
+      if (masterOrder.loai_khach_phien === 'VangLai') {
+        masterOrder.loai_khach_phien = dichOrder.loai_khach_phien;
+      }
+    }
 
     dichOrder.trang_thai_order = 'DaGiaiPhong';
     next.tbl_ban.forEach((b) => {

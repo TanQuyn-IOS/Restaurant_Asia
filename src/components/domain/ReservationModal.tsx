@@ -101,7 +101,7 @@ export function ReservationModal({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
               <Text style={typography.h2}>Đặt trước {table.ten_ban}</Text>
               <Text style={typography.caption}>
                 Chuyển bàn sang màu Vàng (Đã đặt) và ghi nhận tiền đặt cọc

@@ -97,6 +97,8 @@ export function AppButton({
           {icon ? <View style={styles.iconWrap}>{icon}</View> : null}
           <Text
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.84}
             style={[
               styles.label,
               {
@@ -137,11 +139,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    maxWidth: '100%',
   },
   iconWrap: {
+    flexShrink: 0,
     marginRight: spacing[2],
   },
   label: {
+    flexShrink: 1,
     fontFamily: fonts.bodyBold,
   },
 });

@@ -45,6 +45,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    flexShrink: 0,
+    maxWidth: '100%',
     borderRadius: radius.pill,
     paddingHorizontal: spacing[2] + 2,
     paddingVertical: spacing[1],
@@ -52,10 +54,12 @@ const styles = StyleSheet.create({
   dot: {
     width: 6,
     height: 6,
+    flexShrink: 0,
     borderRadius: radius.pill,
     marginRight: spacing[1] + 2,
   },
   text: {
+    flexShrink: 1,
     fontFamily: fonts.bodyBold,
     fontSize: typeScale.xs,
     lineHeight: 16,

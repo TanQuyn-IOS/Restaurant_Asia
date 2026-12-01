@@ -7,6 +7,8 @@ import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge, type BadgeTone } from '@/components/ui/StatusBadge';
 
 interface LeaveThreeStateSectionProps {
@@ -34,7 +36,8 @@ export function LeaveThreeStateSection({
   onOpenCreateModal,
   onDecideLeave,
 }: LeaveThreeStateSectionProps) {
-  const [selectedState, setSelectedState] = useState<LeaveThreeState>('SapNghi');
+  const [selectedState, setSelectedState] = useState<'ALL' | LeaveThreeState>('ALL');
+  const [approvalFilter, setApprovalFilter] = useState<'ALL' | LeaveApprovalStatus>('ALL');
 
   const staffMap = useMemo(
     () => new Map(snapshot.tbl_nhan_vien.map((nv) => [nv.ma_nhan_vien, nv])),
@@ -58,7 +61,51 @@ export function LeaveThreeStateSection({
     return map;
   }, [snapshot.tbl_don_nghi_phep]);
 
-  const activeLeaves = grouped[selectedState];
+  const activeLeaves = useMemo(() => {
+    const base =
+      selectedState === 'ALL' ? snapshot.tbl_don_nghi_phep : grouped[selectedState];
+    return base.filter((don) =>
+      approvalFilter === 'ALL' ? true : don.trang_thai_duyet === approvalFilter,
+    );
+  }, [selectedState, approvalFilter, snapshot.tbl_don_nghi_phep, grouped]);
+
+  const leaveFilterGroups = useMemo(
+    () => [
+      {
+        id: 'leave-time-bucket',
+        label: 'Thời điểm nghỉ (FR-21)',
+        value: selectedState,
+        defaultValue: 'ALL',
+        onChange: (v: string) => setSelectedState(v as 'ALL' | LeaveThreeState),
+        options: [
+          {
+            value: 'ALL',
+            label: 'Tất cả thời điểm',
+            badgeText: `${snapshot.tbl_don_nghi_phep.length}`,
+          },
+          ...THREE_STATE_TABS.map((t) => ({
+            value: t.id,
+            label: t.label,
+            badgeText: `${grouped[t.id].length}`,
+          })),
+        ],
+      },
+      {
+        id: 'leave-approval',
+        label: 'Trạng thái phê duyệt',
+        value: approvalFilter,
+        defaultValue: 'ALL',
+        onChange: (v: string) => setApprovalFilter(v as 'ALL' | LeaveApprovalStatus),
+        options: [
+          { value: 'ALL', label: 'Mọi trạng thái duyệt' },
+          { value: 'ChoDuyet', label: 'Chờ duyệt' },
+          { value: 'DaDuyet', label: 'Đã duyệt' },
+          { value: 'TuChoi', label: 'Từ chối' },
+        ],
+      },
+    ],
+    [selectedState, approvalFilter, snapshot.tbl_don_nghi_phep.length, grouped],
+  );
 
   return (
     <View style={styles.container}>
@@ -78,36 +125,32 @@ export function LeaveThreeStateSection({
         />
       </View>
 
-      {/* Bộ lọc 3 trạng thái */}
-      <View style={styles.stateRow}>
-        {THREE_STATE_TABS.map((tab) => {
-          const active = selectedState === tab.id;
-          const count = grouped[tab.id].length;
-          return (
-            <Pressable
-              key={tab.id}
-              onPress={() => setSelectedState(tab.id)}
-              style={[styles.stateChip, active && styles.stateChipActive]}
-              accessibilityRole="button"
-            >
-              <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                {tab.label} ({count})
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {/* Panel Chọn & Lọc 3 trạng thái + tình trạng duyệt */}
+      <FilterSelectPanel
+        summaryPrefix="Chọn & lọc đơn nghỉ phép"
+        panelTitle="LỌC NHÓM NGHỈ PHÉP & TRẠNG THÁI DUYỆT"
+        groups={leaveFilterGroups}
+        resultCountLabel={`${activeLeaves.length} đơn`}
+        onResetAll={() => {
+          setSelectedState('ALL');
+          setApprovalFilter('ALL');
+        }}
+      />
 
       {activeLeaves.length === 0 ? (
         <EmptyState
           icon={<CalendarOff size={24} color={colors.inkMuted} />}
-          title="Không có đơn nghỉ phép trong nhóm này"
-          description="Bấm 'Tạo đơn' để gửi đơn xin nghỉ kèm nhân viên đề xuất trực thay ca."
+          title="Không có đơn nghỉ phép phù hợp"
+          description="Bấm 'Tạo đơn' để gửi đơn xin nghỉ mới hoặc đặt lại bộ lọc."
           actionLabel="Tạo đơn xin nghỉ"
           onAction={onOpenCreateModal}
         />
       ) : (
-        <View style={styles.list}>
+        <ScrollableFrame
+          title="KHUNG DANH SÁCH ĐƠN NGHỈ PHÉP"
+          itemCount={activeLeaves.length}
+          maxHeight={420}
+        >
           {activeLeaves.map((don) => {
             const nv = staffMap.get(don.ma_nhan_vien);
             const cover = don.ma_nv_thay_ca ? staffMap.get(don.ma_nv_thay_ca) : undefined;
@@ -140,7 +183,7 @@ export function LeaveThreeStateSection({
 
                 <View style={styles.coverBox}>
                   <UserCheck size={15} color={cover ? colors.stEmpty : colors.stBooked} />
-                  <Text style={typography.caption}>
+                  <Text style={[typography.caption, { flex: 1 }]}>
                     Người trực thay ca:{' '}
                     <Text style={typography.captionBold}>
                       {cover ? cover.ho_ten : 'Chưa đề xuất nhân viên thay ca'}
@@ -171,7 +214,7 @@ export function LeaveThreeStateSection({
               </AppCard>
             );
           })}
-        </View>
+        </ScrollableFrame>
       )}
     </View>
   );

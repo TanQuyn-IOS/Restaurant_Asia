@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Bell, BellRing, Check, LayoutGrid } from 'lucide-react-native';
-import type { Ban } from '@/types/database';
+import type { Ban, TableStatus } from '@/types/database';
 import {
   canOperateFloorRole,
   canReleaseTableWithDeleteButton,
@@ -20,6 +20,8 @@ import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { SkeletonLoader } from '@/components/ui/SkeletonLoader';
 import { TableTile } from '@/components/domain/TableTile';
 import { TableActionsModal } from '@/components/domain/TableActionsModal';
@@ -44,6 +46,7 @@ export default function FloorMapScreen() {
   const setQrLockedTableId = useMobileStore((s) => s.setQrLockedTableId);
 
   const [selectedAreaId, setSelectedAreaId] = useState<string>('ALL');
+  const [selectedStatus, setSelectedStatus] = useState<'ALL' | TableStatus>('ALL');
   const [refreshing, setRefreshing] = useState(false);
 
   const [actionTable, setActionTable] = useState<Ban | null>(null);
@@ -51,7 +54,7 @@ export default function FloorMapScreen() {
   const [reserveModalTable, setReserveModalTable] = useState<Ban | null>(null);
 
   const unreadTings = useMemo(
-    () => tingNotifications.filter((t) => !t.da_doc).slice(0, 3),
+    () => tingNotifications.filter((t) => !t.da_doc),
     [tingNotifications],
   );
 
@@ -69,9 +72,51 @@ export default function FloorMapScreen() {
   }, [snapshot.tbl_ban]);
 
   const filteredTables = useMemo(() => {
-    if (selectedAreaId === 'ALL') return snapshot.tbl_ban;
-    return snapshot.tbl_ban.filter((b) => b.ma_khu_vuc === selectedAreaId);
-  }, [snapshot.tbl_ban, selectedAreaId]);
+    return snapshot.tbl_ban.filter((b) => {
+      if (selectedAreaId !== 'ALL' && b.ma_khu_vuc !== selectedAreaId) return false;
+      if (selectedStatus !== 'ALL' && b.trang_thai_ban !== selectedStatus) return false;
+      return true;
+    });
+  }, [snapshot.tbl_ban, selectedAreaId, selectedStatus]);
+
+  const floorFilterGroups = useMemo(
+    () => [
+      {
+        id: 'area',
+        label: 'Khu vực sảnh',
+        value: selectedAreaId,
+        defaultValue: 'ALL',
+        onChange: setSelectedAreaId,
+        options: [
+          {
+            value: 'ALL',
+            label: 'Tất cả khu vực',
+            badgeText: `${snapshot.tbl_ban.length} bàn`,
+          },
+          ...snapshot.tbl_khu_vuc.map((kv) => ({
+            value: kv.ma_khu_vuc,
+            label: kv.ten_khu_vuc.split('(')[0].trim(),
+            badgeText: `${snapshot.tbl_ban.filter((b) => b.ma_khu_vuc === kv.ma_khu_vuc).length} bàn`,
+          })),
+        ],
+      },
+      {
+        id: 'status',
+        label: 'Trạng thái bàn',
+        value: selectedStatus,
+        defaultValue: 'ALL',
+        onChange: (val: string) => setSelectedStatus(val as 'ALL' | TableStatus),
+        options: [
+          { value: 'ALL', label: 'Mọi trạng thái', badgeText: `${snapshot.tbl_ban.length}` },
+          { value: 'Trong', label: 'Bàn trống', badgeText: `${statusCounts.Trong}` },
+          { value: 'DaDat', label: 'Đã đặt trước', badgeText: `${statusCounts.DaDat}` },
+          { value: 'DangPhucVu', label: 'Đang phục vụ', badgeText: `${statusCounts.DangPhucVu}` },
+          { value: 'ChoThanhToan', label: 'Chờ thanh toán', badgeText: `${statusCounts.ChoThanhToan}` },
+        ],
+      },
+    ],
+    [selectedAreaId, selectedStatus, snapshot.tbl_ban, snapshot.tbl_khu_vuc, statusCounts],
+  );
 
   // Chia thành từng hàng 2 cột cho lưới bàn đều đẹp
   const tableRows = useMemo(() => {
@@ -114,6 +159,7 @@ export default function FloorMapScreen() {
 
   return (
     <ScrollView
+      nestedScrollEnabled
       style={styles.screen}
       contentContainerStyle={styles.container}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -150,121 +196,128 @@ export default function FloorMapScreen() {
         </View>
       </View>
 
-      {/* Cảnh báo Chuông Ting từ Bếp KDS */}
+      {/* Cảnh báo Chuông Ting từ Bếp KDS — khung cuộn nội bộ */}
       {unreadTings.length > 0 ? (
         <AppCard style={styles.tingCard}>
           <View style={styles.inlineRow}>
             <Bell size={18} color={colors.goldBright} />
-            <Text style={[typography.smallBold, { color: colors.chromeInk }]}>
+            <Text style={[typography.smallBold, { color: colors.chromeInk, flex: 1 }]}>
               Chuông Bếp TING ({unreadTings.length} món chờ bưng)
             </Text>
           </View>
-          {unreadTings.map((t) => (
-            <View key={t.id} style={styles.tingRow}>
-              <Pressable
-                style={styles.tingTextWrap}
-                onPress={() => router.push(`/(staff)/order/${encodeURIComponent(t.ma_ban)}`)}
-              >
-                <Text style={[typography.smallBold, { color: colors.white }]}>
-                  {t.ten_ban} · {t.ten_mon_an}
-                </Text>
-                <Text style={[typography.caption, { color: colors.chromeMuted }]}>
-                  Hoàn thành lúc {t.thoi_gian} · Chạm để mở đơn bàn
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => dismissTingNotification(t.id)}
-                style={styles.tingDoneBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Đã nhận thông báo Ting"
-              >
-                <Check size={16} color={colors.chrome} />
-              </Pressable>
-            </View>
-          ))}
+          <ScrollableFrame
+            tone="dark"
+            maxHeight={185}
+            contentPadding={spacing[2]}
+            contentGap={spacing[2]}
+            itemCount={unreadTings.length}
+          >
+            {unreadTings.map((t, idx) => (
+              <View key={t.id} style={[styles.tingRow, idx === 0 && styles.firstRowNoBorder]}>
+                <Pressable
+                  style={styles.tingTextWrap}
+                  onPress={() => router.push(`/(staff)/order/${encodeURIComponent(t.ma_ban)}`)}
+                >
+                  <Text style={[typography.smallBold, { color: colors.white }]}>
+                    {t.ten_ban} · {t.ten_mon_an}
+                  </Text>
+                  <Text style={[typography.caption, { color: colors.chromeMuted }]}>
+                    Hoàn thành lúc {t.thoi_gian} · Chạm để mở đơn bàn
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => dismissTingNotification(t.id)}
+                  style={styles.tingDoneBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đã nhận thông báo Ting"
+                >
+                  <Check size={16} color={colors.chrome} />
+                </Pressable>
+              </View>
+            ))}
+          </ScrollableFrame>
         </AppCard>
       ) : null}
 
-      {/* Yêu cầu hỗ trợ từ Khách hàng Mobile QR */}
+      {/* Yêu cầu hỗ trợ từ Khách hàng Mobile QR — khung cuộn nội bộ */}
       {pendingQrRequests.length > 0 ? (
         <AppCard accentColor={colors.primary} style={styles.qrReqCard}>
           <View style={styles.inlineRow}>
             <BellRing size={17} color={colors.primary} />
-            <Text style={typography.smallBold}>
+            <Text style={[typography.smallBold, { flex: 1 }]}>
               Yêu cầu hỗ trợ từ Mobile QR ({pendingQrRequests.length})
             </Text>
           </View>
-          {pendingQrRequests.slice(0, 4).map((req) => {
-            const ban = snapshot.tbl_ban.find((b) => b.ma_ban === req.ma_ban);
-            return (
-              <View key={req.ma_yeu_cau} style={styles.qrReqRow}>
-                <View style={styles.qrReqInfo}>
-                  <Text style={typography.smallBold}>
-                    {ban?.ten_ban ?? req.ma_ban} · {getGuestRequestLabel(req.loai_yeu_cau)}
-                  </Text>
-                  {req.ghi_chu_yeu_cau ? (
-                    <Text style={typography.caption}>{req.ghi_chu_yeu_cau}</Text>
+          <ScrollableFrame
+            tone="warm"
+            maxHeight={200}
+            contentPadding={spacing[2]}
+            contentGap={spacing[2]}
+            itemCount={pendingQrRequests.length}
+          >
+            {pendingQrRequests.map((req, idx) => {
+              const ban = snapshot.tbl_ban.find((b) => b.ma_ban === req.ma_ban);
+              return (
+                <View
+                  key={req.ma_yeu_cau}
+                  style={[styles.qrReqRow, idx === 0 && styles.firstRowNoBorder]}
+                >
+                  <View style={styles.qrReqInfo}>
+                    <Text style={typography.smallBold}>
+                      {ban?.ten_ban ?? req.ma_ban} · {getGuestRequestLabel(req.loai_yeu_cau)}
+                    </Text>
+                    {req.ghi_chu_yeu_cau ? (
+                      <Text style={typography.caption}>{req.ghi_chu_yeu_cau}</Text>
+                    ) : null}
+                  </View>
+                  {canOperateFloor ? (
+                    <AppButton
+                      label="Xong"
+                      variant="success"
+                      compact
+                      onPress={() => resolveGuestQrRequest(req.ma_yeu_cau)}
+                    />
                   ) : null}
                 </View>
-                {canOperateFloor ? (
-                  <AppButton
-                    label="Xong"
-                    variant="success"
-                    compact
-                    onPress={() => resolveGuestQrRequest(req.ma_yeu_cau)}
-                  />
-                ) : null}
-              </View>
-            );
-          })}
+              );
+            })}
+          </ScrollableFrame>
         </AppCard>
       ) : null}
 
-      {/* Bộ lọc khu vực sảnh */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.areaRow}
-      >
-        <Pressable
-          onPress={() => setSelectedAreaId('ALL')}
-          style={[styles.areaChip, selectedAreaId === 'ALL' && styles.areaChipActive]}
-        >
-          <Text
-            style={[typography.captionBold, selectedAreaId === 'ALL' && { color: colors.white }]}
-          >
-            Tất cả ({snapshot.tbl_ban.length})
-          </Text>
-        </Pressable>
-        {snapshot.tbl_khu_vuc.map((kv) => {
-          const active = selectedAreaId === kv.ma_khu_vuc;
-          return (
-            <Pressable
-              key={kv.ma_khu_vuc}
-              onPress={() => setSelectedAreaId(kv.ma_khu_vuc)}
-              style={[styles.areaChip, active && styles.areaChipActive]}
-            >
-              <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                {kv.ten_khu_vuc.split('(')[0].trim()}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      {/* Panel Chọn & Lọc Khu vực + Trạng thái bàn thu gọn */}
+      <FilterSelectPanel
+        summaryPrefix="Chọn & lọc khu vực, trạng thái"
+        panelTitle="LỌC SƠ ĐỒ BÀN THEO KHU VỰC & TRẠNG THÁI"
+        groups={floorFilterGroups}
+        resultCountLabel={`${filteredTables.length} bàn`}
+        onResetAll={() => {
+          setSelectedAreaId('ALL');
+          setSelectedStatus('ALL');
+        }}
+      />
 
-      {/* Lưới bàn 2 cột */}
+      {/* Khung cuộn Lưới bàn 2 cột (kiểu khung chat) */}
       {!hasLoadedSnapshot ? (
         <SkeletonLoader lines={4} height={110} />
       ) : filteredTables.length === 0 ? (
         <EmptyState
           icon={<LayoutGrid size={24} color={colors.inkMuted} />}
-          title="Chưa có dữ liệu bàn ăn"
-          description="Kéo xuống để tải lại danh sách bàn từ máy chủ Render."
-          actionLabel="Tải lại ngay"
-          onAction={onRefresh}
+          title="Không có bàn phù hợp bộ lọc"
+          description="Đặt lại bộ lọc khu vực / trạng thái hoặc kéo xuống tải lại từ máy chủ."
+          actionLabel="Đặt lại bộ lọc"
+          onAction={() => {
+            setSelectedAreaId('ALL');
+            setSelectedStatus('ALL');
+          }}
         />
       ) : (
-        <View style={styles.grid}>
+        <ScrollableFrame
+          title="KHUNG SƠ ĐỒ BÀN"
+          itemCount={filteredTables.length}
+          maxHeight={470}
+          scrollHintThreshold={4}
+        >
           {tableRows.map((row, idx) => (
             <View key={idx} style={styles.gridRow}>
               {row.map((table) => {
@@ -311,7 +364,7 @@ export default function FloorMapScreen() {
               {row.length === 1 ? <View style={styles.spacerTile} /> : null}
             </View>
           ))}
-        </View>
+        </ScrollableFrame>
       )}
 
       <TableActionsModal
@@ -428,26 +481,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing[2],
   },
-  areaRow: {
-    gap: spacing[2],
-    paddingVertical: 2,
-  },
-  areaChip: {
-    minHeight: touchTarget.compactHeight,
-    justifyContent: 'center',
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2],
-    borderRadius: radius.pill,
-    backgroundColor: colors.paper,
-    borderWidth: 1,
-    borderColor: colors.lineStrong,
-  },
-  areaChipActive: {
-    backgroundColor: colors.chrome,
-    borderColor: colors.chrome,
-  },
-  grid: {
-    gap: spacing[3],
+  firstRowNoBorder: {
+    borderTopWidth: 0,
+    paddingTop: 0,
   },
   gridRow: {
     flexDirection: 'row',

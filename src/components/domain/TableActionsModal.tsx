@@ -19,6 +19,7 @@ import {
 import { getItemsBelongingToChildTable } from '@/domain/tableOperations';
 import { colors, radius, spacing, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 interface TableActionsModalProps {
@@ -86,7 +87,7 @@ export function TableActionsModal({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
               <Text style={typography.h2}>{table.ten_ban}</Text>
               <Text style={typography.caption}>
                 Mã bàn: {table.ma_ban} · QR: {table.ma_qr_code} · {table.so_ghe} ghế
@@ -115,7 +116,7 @@ export function TableActionsModal({
             ) : null}
           </View>
 
-          <ScrollView contentContainerStyle={styles.actionsWrap}>
+          <ScrollView nestedScrollEnabled contentContainerStyle={styles.actionsWrap}>
             {!canOperateFloor ? (
               <View style={styles.pickerBox}>
                 <Text style={typography.caption}>
@@ -223,25 +224,35 @@ export function TableActionsModal({
                         {subMode === 'transfer' ? 'chuyển bàn' : 'ghép thêm'}.
                       </Text>
                     ) : (
-                      <View style={styles.chipWrap}>
-                        {(subMode === 'transfer' ? transferCandidates : mergeCandidates).map(
-                          (cand) => (
-                            <Pressable
-                              key={cand.ma_ban}
-                              onPress={() => {
-                                onTransferOrMerge(table.ma_ban, cand.ma_ban, subMode);
-                                closeAndReset();
-                              }}
-                              style={styles.candChip}
-                            >
-                              <Text style={typography.captionBold}>
-                                {cand.ten_ban} (
-                                {cand.trang_thai_ban === 'Trong' ? 'Trống' : 'Đang PV'})
-                              </Text>
-                            </Pressable>
-                          ),
-                        )}
-                      </View>
+                      <ScrollableFrame
+                        tone="plain"
+                        maxHeight={170}
+                        contentPadding={spacing[2]}
+                        contentGap={spacing[2]}
+                        itemCount={
+                          (subMode === 'transfer' ? transferCandidates : mergeCandidates).length
+                        }
+                      >
+                        <View style={styles.chipWrap}>
+                          {(subMode === 'transfer' ? transferCandidates : mergeCandidates).map(
+                            (cand) => (
+                              <Pressable
+                                key={cand.ma_ban}
+                                onPress={() => {
+                                  onTransferOrMerge(table.ma_ban, cand.ma_ban, subMode);
+                                  closeAndReset();
+                                }}
+                                style={styles.candChip}
+                              >
+                                <Text style={typography.captionBold}>
+                                  {cand.ten_ban} (
+                                  {cand.trang_thai_ban === 'Trong' ? 'Trống' : 'Đang PV'})
+                                </Text>
+                              </Pressable>
+                            ),
+                          )}
+                        </View>
+                      </ScrollableFrame>
                     )}
                   </View>
                 ) : null}

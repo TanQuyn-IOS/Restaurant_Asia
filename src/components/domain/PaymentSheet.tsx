@@ -196,13 +196,16 @@ export function PaymentSheet({ visible, item, onClose, onConfirm }: PaymentSheet
                 </View>
 
                 <View style={styles.changeBox}>
-                  <Text style={typography.small}>
+                  <Text style={[typography.small, { flex: 1, marginRight: spacing[2] }]}>
                     {cashCalc.sufficient ? 'Tiền thối lại khách' : 'Còn thiếu'}
                   </Text>
                   <Text
                     style={[
                       typography.tabular,
-                      { color: cashCalc.sufficient ? colors.stEmptyInk : colors.stServingInk },
+                      {
+                        flexShrink: 0,
+                        color: cashCalc.sufficient ? colors.stEmptyInk : colors.stServingInk,
+                      },
                     ]}
                   >
                     {formatVnd(cashCalc.sufficient ? cashCalc.change : cashCalc.shortfall)}
@@ -213,7 +216,7 @@ export function PaymentSheet({ visible, item, onClose, onConfirm }: PaymentSheet
               <View style={styles.vietQrBox}>
                 <View style={styles.inlineRow}>
                   <QrCode size={20} color={colors.goldInk} />
-                  <Text style={[typography.smallBold, { color: colors.goldInk }]}>
+                  <Text style={[typography.smallBold, { color: colors.goldInk, flex: 1 }]}>
                     Thông tin chuyển khoản VietQR
                   </Text>
                 </View>

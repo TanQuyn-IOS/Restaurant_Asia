@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -32,6 +32,10 @@ export default function StaffProfileScreen() {
 
   const [serverDraft, setServerDraft] = useState(apiBaseUrl);
   const [savingUrl, setSavingUrl] = useState(false);
+
+  useEffect(() => {
+    setServerDraft(apiBaseUrl);
+  }, [apiBaseUrl]);
   const [urlFeedback, setUrlFeedback] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [testingOwnerGuard, setTestingOwnerGuard] = useState(false);
@@ -79,9 +83,11 @@ export default function StaffProfileScreen() {
 
       <AppCard accentColor={colors.primary} style={styles.card}>
         <View style={styles.rowBetween}>
-          <View style={styles.rowInline}>
+          <View style={styles.rowInlineFlex}>
             <UserCheck size={20} color={colors.primary} />
-            <Text style={typography.h3}>{authUser?.ho_ten ?? 'Chưa đăng nhập'}</Text>
+            <Text style={[typography.h3, styles.flexText]}>
+              {authUser?.ho_ten ?? 'Chưa đăng nhập'}
+            </Text>
           </View>
           {authUser ? <StatusBadge label={getRoleLabel(authUser.role)} tone="gold" /> : null}
         </View>
@@ -135,7 +141,9 @@ export default function StaffProfileScreen() {
         <AppCard warm accentColor={colors.stServing} style={styles.card}>
           <View style={styles.rowInline}>
             <ShieldAlert size={18} color={colors.stServing} />
-            <Text style={typography.smallBold}>Kiểm chứng chốt chặn tài chính (FR-19)</Text>
+            <Text style={[typography.smallBold, styles.flexText]}>
+              Kiểm chứng chốt chặn tài chính (FR-19)
+            </Text>
           </View>
           <Text style={typography.caption}>
             Tab Chủ nhà hàng (Sổ quỹ dòng tiền & Kho) đã bị ẩn khỏi thanh điều hướng của vai trò{' '}
@@ -169,9 +177,9 @@ export default function StaffProfileScreen() {
 
       <AppCard style={styles.card}>
         <View style={styles.rowBetween}>
-          <View style={styles.rowInline}>
+          <View style={styles.rowInlineFlex}>
             <Server size={18} color={colors.inkSoft} />
-            <Text style={typography.h3}>Kết nối Backend Render</Text>
+            <Text style={[typography.h3, styles.flexText]}>Kết nối Backend Render</Text>
           </View>
           <StatusBadge
             label={backendConnected ? 'Đã kết nối' : 'Ngoại tuyến'}
@@ -242,7 +250,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing[2],
   },
@@ -250,6 +258,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[2],
+  },
+  rowInlineFlex: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[2],
+  },
+  flexText: {
+    flex: 1,
+    flexShrink: 1,
   },
   metaGrid: {
     gap: spacing[1],

@@ -88,7 +88,7 @@ export default function PortalHomeScreen() {
             bếp KDS realtime và gọi phục vụ nhanh.
           </Text>
           <View style={styles.cardFooter}>
-            <Text style={[typography.smallBold, { color: colors.primary }]}>
+            <Text style={[typography.smallBold, { color: colors.primary, flex: 1 }]}>
               Mở Camera quét QR bàn
             </Text>
             <ChevronRight size={18} color={colors.primary} />
@@ -116,9 +116,9 @@ export default function PortalHomeScreen() {
             phân ca & nghỉ phép 3 trạng thái, Quản lý sảnh và Sổ quỹ Chủ nhà hàng.
           </Text>
           <View style={styles.cardFooter}>
-            <View style={styles.inlineRow}>
+            <View style={[styles.inlineRow, { flex: 1, minWidth: 0 }]}>
               <ShieldCheck size={16} color={colors.goldBright} />
-              <Text style={[typography.smallBold, { color: colors.chromeInk }]}>
+              <Text style={[typography.smallBold, { color: colors.chromeInk, flex: 1 }]}>
                 Vào màn hình đăng nhập nội bộ
               </Text>
             </View>

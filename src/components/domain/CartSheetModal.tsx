@@ -54,7 +54,7 @@ export function CartSheetModal({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <View>
+            <View style={{ flex: 1, minWidth: 0, marginRight: spacing[2] }}>
               <Text style={typography.h2}>{title}</Text>
               <Text style={typography.caption}>{totalUnits} phần ăn chờ đẩy xuống Bếp KDS</Text>
             </View>
@@ -69,6 +69,9 @@ export function CartSheetModal({
           </View>
 
           <ScrollView
+            nestedScrollEnabled
+            persistentScrollbar
+            showsVerticalScrollIndicator
             style={styles.list}
             contentContainerStyle={styles.listContent}
             keyboardShouldPersistTaps="handled"
@@ -141,8 +144,16 @@ export function CartSheetModal({
 
           <View style={styles.footer}>
             <View style={styles.totalRow}>
-              <Text style={typography.smallMedium}>Tạm tính lượt gọi này</Text>
-              <Text style={[typography.metric, { color: colors.primary }]}>
+              <Text style={[typography.smallMedium, { flex: 1 }]}>Tạm tính lượt gọi này</Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+                style={[
+                  typography.metric,
+                  { color: colors.primary, flexShrink: 0, maxWidth: '58%', textAlign: 'right' },
+                ]}
+              >
                 {formatVnd(totalAmount)}
               </Text>
             </View>

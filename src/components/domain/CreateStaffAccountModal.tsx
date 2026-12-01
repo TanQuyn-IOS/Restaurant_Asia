@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -37,7 +37,10 @@ export function CreateStaffAccountModal({
   onSubmit,
 }: CreateStaffAccountModalProps) {
   const staffRoles = useMemo(
-    () => snapshot.tbl_vai_tro.filter((r) => r.ten_vai_tro !== 'GuestQR'),
+    () =>
+      snapshot.tbl_vai_tro.filter(
+        (r) => r.ten_vai_tro !== 'GuestQR' && r.ten_vai_tro !== 'Owner',
+      ),
     [snapshot.tbl_vai_tro],
   );
 
@@ -53,9 +56,12 @@ export function CreateStaffAccountModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<StaffAccountFormErrors>({});
+  const wasVisibleRef = useRef(false);
 
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!justOpened) return;
     const defaultRole =
       staffRoles.find((r) => r.ten_vai_tro === 'Waitstaff') ?? staffRoles[0];
     setHoTen('');

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -12,6 +12,7 @@ import { CalendarPlus, X } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
 
 interface AssignShiftModalProps {
   visible: boolean;
@@ -36,9 +37,12 @@ export function AssignShiftModal({
   const [areaId, setAreaId] = useState('');
   const [workDate, setWorkDate] = useState(new Date().toISOString().slice(0, 10));
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const wasVisibleRef = useRef(false);
 
   useEffect(() => {
-    if (!visible) return;
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!justOpened) return;
     setStaffId(snapshot.tbl_nhan_vien[0]?.ma_nhan_vien ?? '');
     setShiftId(snapshot.tbl_ca_lam_viec[0]?.ma_ca ?? '');
     setAreaId(snapshot.tbl_khu_vuc[0]?.ma_khu_vuc ?? '');
@@ -61,6 +65,56 @@ export function AssignShiftModal({
     onClose();
   };
 
+  const staffGroup = useMemo(
+    () => [
+      {
+        id: 'assign-staff',
+        label: 'Nhân viên',
+        value: staffId,
+        onChange: setStaffId,
+        options: snapshot.tbl_nhan_vien.map((nv) => ({
+          value: nv.ma_nhan_vien,
+          label: nv.ho_ten.split('(')[0].trim(),
+          badgeText: nv.ma_nhan_vien,
+        })),
+      },
+    ],
+    [staffId, snapshot.tbl_nhan_vien],
+  );
+
+  const shiftGroup = useMemo(
+    () => [
+      {
+        id: 'assign-shift',
+        label: 'Ca làm việc',
+        value: shiftId,
+        onChange: setShiftId,
+        options: snapshot.tbl_ca_lam_viec.map((ca) => ({
+          value: ca.ma_ca,
+          label: ca.ten_ca,
+          badgeText: `${ca.gio_bat_dau.slice(0, 5)}–${ca.gio_ket_thuc.slice(0, 5)}`,
+        })),
+      },
+    ],
+    [shiftId, snapshot.tbl_ca_lam_viec],
+  );
+
+  const areaGroup = useMemo(
+    () => [
+      {
+        id: 'assign-area',
+        label: 'Khu vực phụ trách',
+        value: areaId,
+        onChange: setAreaId,
+        options: snapshot.tbl_khu_vuc.map((kv) => ({
+          value: kv.ma_khu_vuc,
+          label: kv.ten_khu_vuc.split('(')[0].trim(),
+        })),
+      },
+    ],
+    [areaId, snapshot.tbl_khu_vuc],
+  );
+
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -77,66 +131,14 @@ export function AssignShiftModal({
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Chọn nhân viên</Text>
-              <View style={styles.chipWrap}>
-                {snapshot.tbl_nhan_vien.map((nv) => {
-                  const active = staffId === nv.ma_nhan_vien;
-                  return (
-                    <Pressable
-                      key={nv.ma_nhan_vien}
-                      onPress={() => setStaffId(nv.ma_nhan_vien)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                        {nv.ho_ten.split('(')[0].trim()}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Chọn ca trực</Text>
-              <View style={styles.chipWrap}>
-                {snapshot.tbl_ca_lam_viec.map((ca) => {
-                  const active = shiftId === ca.ma_ca;
-                  return (
-                    <Pressable
-                      key={ca.ma_ca}
-                      onPress={() => setShiftId(ca.ma_ca)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                        {ca.ten_ca}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={typography.smallBold}>Khu vực phụ trách</Text>
-              <View style={styles.chipWrap}>
-                {snapshot.tbl_khu_vuc.map((kv) => {
-                  const active = areaId === kv.ma_khu_vuc;
-                  return (
-                    <Pressable
-                      key={kv.ma_khu_vuc}
-                      onPress={() => setAreaId(kv.ma_khu_vuc)}
-                      style={[styles.chip, active && styles.chipActive]}
-                    >
-                      <Text style={[typography.captionBold, active && { color: colors.white }]}>
-                        {kv.ten_khu_vuc.split('(')[0].trim()}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+          <ScrollView
+            nestedScrollEnabled
+            contentContainerStyle={styles.body}
+            keyboardShouldPersistTaps="handled"
+          >
+            <FilterSelectPanel summaryPrefix="Chọn nhân viên *" groups={staffGroup} />
+            <FilterSelectPanel summaryPrefix="Chọn ca trực *" groups={shiftGroup} />
+            <FilterSelectPanel summaryPrefix="Khu vực phụ trách *" groups={areaGroup} />
 
             <View style={styles.section}>
               <Text style={typography.smallBold}>Ngày làm việc (YYYY-MM-DD)</Text>

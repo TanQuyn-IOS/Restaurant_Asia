@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ArrowDownLeft, ArrowUpRight, Landmark, TrendingUp, Wallet } from 'lucide-react-native';
 import type { SoQuyDongTien } from '@/types/database';
@@ -10,6 +10,8 @@ import {
 import { formatVnd } from '@/domain/businessRules';
 import { colors, radius, spacing, typography } from '@/theme/tokens';
 import { AppCard } from '@/components/ui/AppCard';
+import { FilterSelectPanel } from '@/components/ui/FilterSelectPanel';
+import { ScrollableFrame } from '@/components/ui/ScrollableFrame';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 interface CashflowCardProps {
@@ -18,21 +20,66 @@ interface CashflowCardProps {
 }
 
 export function CashflowCard({ summary, entries }: CashflowCardProps) {
-  const recentEntries = [...entries]
-    .sort((a, b) => b.ngay_ghi_so.localeCompare(a.ngay_ghi_so))
-    .slice(0, 12);
+  const [flowFilter, setFlowFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
+  const [fundFilter, setFundFilter] = useState<'ALL' | SoQuyDongTien['hinh_thuc_quy']>('ALL');
+
+  const filteredEntries = useMemo(() => {
+    return [...entries]
+      .filter((tx) => {
+        if (flowFilter === 'IN' && !isCashflowInflow(tx.loai_thu_chi)) return false;
+        if (flowFilter === 'OUT' && isCashflowInflow(tx.loai_thu_chi)) return false;
+        if (fundFilter !== 'ALL' && tx.hinh_thuc_quy !== fundFilter) return false;
+        return true;
+      })
+      .sort((a, b) => b.ngay_ghi_so.localeCompare(a.ngay_ghi_so));
+  }, [entries, flowFilter, fundFilter]);
+
+  const ledgerFilterGroups = useMemo(
+    () => [
+      {
+        id: 'flow-dir',
+        label: 'Chiều dòng tiền',
+        value: flowFilter,
+        defaultValue: 'ALL',
+        onChange: (v: string) => setFlowFilter(v as 'ALL' | 'IN' | 'OUT'),
+        options: [
+          { value: 'ALL', label: 'Mọi bút toán thu & chi', badgeText: `${entries.length}` },
+          { value: 'IN', label: 'Khoản Thu vào quỹ' },
+          { value: 'OUT', label: 'Khoản Chi từ quỹ' },
+        ],
+      },
+      {
+        id: 'fund-channel',
+        label: 'Kênh quỹ',
+        value: fundFilter,
+        defaultValue: 'ALL',
+        onChange: (v: string) => setFundFilter(v as 'ALL' | SoQuyDongTien['hinh_thuc_quy']),
+        options: [
+          { value: 'ALL', label: 'Tất cả kênh quỹ' },
+          { value: 'TienMat', label: 'Tiền mặt tại két' },
+          { value: 'TaiKhoanNganHang', label: 'Tài khoản ngân hàng' },
+        ],
+      },
+    ],
+    [flowFilter, fundFilter, entries.length],
+  );
 
   return (
     <View style={styles.container}>
       {/* Thẻ tổng số dư Sổ quỹ (Chrome sang trọng + tách Tiền mặt / Ngân hàng) */}
       <View style={styles.heroCard}>
         <View style={styles.rowBetween}>
-          <Text style={[typography.captionBold, { color: colors.chromeMuted }]}>
+          <Text style={[typography.captionBold, styles.flexText, { color: colors.chromeMuted }]}>
             TỔNG SỐ DƯ SỔ QUỸ CHỦ NHÀ HÀNG
           </Text>
           <StatusBadge label="Độc quyền Owner" tone="gold" />
         </View>
-        <Text style={[typography.hero, { color: colors.goldBright }]}>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+          style={[typography.hero, { color: colors.goldBright }]}
+        >
           {formatVnd(summary.totalBalance)}
         </Text>
 
@@ -41,9 +88,19 @@ export function CashflowCard({ summary, entries }: CashflowCardProps) {
           <View style={styles.walletBox}>
             <View style={styles.inlineRow}>
               <Wallet size={15} color={colors.goldBright} />
-              <Text style={[typography.caption, { color: colors.chromeMuted }]}>Tiền mặt tại két</Text>
+              <Text
+                numberOfLines={1}
+                style={[typography.caption, styles.flexText, { color: colors.chromeMuted }]}
+              >
+                Tiền mặt tại két
+              </Text>
             </View>
-            <Text style={[typography.tabular, { color: colors.white }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={[typography.tabular, { color: colors.white }]}
+            >
               {formatVnd(summary.cashBalance)}
             </Text>
             <Text style={[typography.caption, { color: colors.chromeMuted }]}>
@@ -54,9 +111,19 @@ export function CashflowCard({ summary, entries }: CashflowCardProps) {
           <View style={styles.walletBox}>
             <View style={styles.inlineRow}>
               <Landmark size={15} color={colors.goldBright} />
-              <Text style={[typography.caption, { color: colors.chromeMuted }]}>Tài khoản NH</Text>
+              <Text
+                numberOfLines={1}
+                style={[typography.caption, styles.flexText, { color: colors.chromeMuted }]}
+              >
+                Tài khoản NH
+              </Text>
             </View>
-            <Text style={[typography.tabular, { color: colors.white }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              style={[typography.tabular, { color: colors.white }]}
+            >
               {formatVnd(summary.bankBalance)}
             </Text>
             <Text style={[typography.caption, { color: colors.chromeMuted }]}>
@@ -88,9 +155,9 @@ export function CashflowCard({ summary, entries }: CashflowCardProps) {
 
       <AppCard warm accentColor={colors.gold} style={styles.profitCard}>
         <View style={styles.rowBetween}>
-          <View style={styles.inlineRow}>
+          <View style={styles.inlineRowFlex}>
             <TrendingUp size={18} color={colors.goldInk} />
-            <Text style={typography.smallBold}>Lợi nhuận ròng sổ quỹ</Text>
+            <Text style={[typography.smallBold, styles.flexText]}>Lợi nhuận ròng sổ quỹ</Text>
           </View>
           <StatusBadge
             label={`Biên ${summary.profitMarginPct}%`}
@@ -98,6 +165,9 @@ export function CashflowCard({ summary, entries }: CashflowCardProps) {
           />
         </View>
         <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
           style={[
             typography.metric,
             { color: summary.netProfit >= 0 ? colors.stEmptyInk : colors.stServingInk },
@@ -112,53 +182,78 @@ export function CashflowCard({ summary, entries }: CashflowCardProps) {
         </Text>
       </AppCard>
 
-      {/* Bút toán Sổ quỹ gần nhất */}
+      {/* Bút toán Sổ quỹ — khung lướt nội bộ kèm bộ lọc */}
       <AppCard style={styles.ledgerCard}>
-        <Text style={typography.h3}>Bút toán Sổ quỹ gần nhất ({entries.length})</Text>
-        {recentEntries.length === 0 ? (
-          <Text style={typography.caption}>Chưa có bút toán dòng tiền nào được ghi nhận.</Text>
+        <Text style={typography.h3}>Sổ cái bút toán dòng tiền ({entries.length})</Text>
+
+        {entries.length > 0 ? (
+          <FilterSelectPanel
+            summaryPrefix="Lọc bút toán sổ quỹ"
+            panelTitle="LỌC CHIỀU THU/CHI & KÊNH QUỸ"
+            groups={ledgerFilterGroups}
+            resultCountLabel={`${filteredEntries.length} dòng`}
+            onResetAll={() => {
+              setFlowFilter('ALL');
+              setFundFilter('ALL');
+            }}
+          />
+        ) : null}
+
+        {filteredEntries.length === 0 ? (
+          <Text style={typography.caption}>Không có bút toán nào phù hợp bộ lọc.</Text>
         ) : (
-          recentEntries.map((tx) => {
-            const inflow = isCashflowInflow(tx.loai_thu_chi);
-            return (
-              <View key={tx.ma_giao_dich_quy} style={styles.txRow}>
+          <ScrollableFrame
+            tone="warm"
+            maxHeight={330}
+            contentPadding={spacing[3]}
+            contentGap={spacing[2]}
+            itemCount={filteredEntries.length}
+          >
+            {filteredEntries.map((tx, idx) => {
+              const inflow = isCashflowInflow(tx.loai_thu_chi);
+              return (
                 <View
-                  style={[
-                    styles.txIcon,
-                    { backgroundColor: inflow ? colors.stEmptySoft : colors.stServingSoft },
-                  ]}
+                  key={tx.ma_giao_dich_quy}
+                  style={[styles.txRow, idx === 0 && { borderTopWidth: 0, paddingTop: 0 }]}
                 >
-                  {inflow ? (
-                    <ArrowDownLeft size={15} color={colors.stEmptyInk} />
-                  ) : (
-                    <ArrowUpRight size={15} color={colors.stServingInk} />
-                  )}
-                </View>
-                <View style={styles.txInfo}>
-                  <Text style={typography.smallBold} numberOfLines={1}>
-                    {getCashflowTypeLabel(tx.loai_thu_chi)} ·{' '}
-                    {tx.hinh_thuc_quy === 'TienMat' ? 'Tiền mặt' : 'Ngân hàng'}
-                  </Text>
-                  <Text style={typography.caption} numberOfLines={2}>
-                    {tx.dien_giai || tx.ma_chung_tu_goc || tx.ma_giao_dich_quy}
-                  </Text>
-                  <Text style={typography.caption}>{tx.ngay_ghi_so}</Text>
-                </View>
-                <View style={styles.txRight}>
-                  <Text
+                  <View
                     style={[
-                      typography.tabular,
-                      { color: inflow ? colors.stEmptyInk : colors.stServingInk },
+                      styles.txIcon,
+                      { backgroundColor: inflow ? colors.stEmptySoft : colors.stServingSoft },
                     ]}
                   >
-                    {inflow ? '+' : '−'}
-                    {formatVnd(tx.so_tien)}
-                  </Text>
-                  <Text style={typography.caption}>Dư {formatVnd(tx.so_du_quy_sau_gd)}</Text>
+                    {inflow ? (
+                      <ArrowDownLeft size={15} color={colors.stEmptyInk} />
+                    ) : (
+                      <ArrowUpRight size={15} color={colors.stServingInk} />
+                    )}
+                  </View>
+                  <View style={styles.txInfo}>
+                    <Text style={typography.smallBold} numberOfLines={1}>
+                      {getCashflowTypeLabel(tx.loai_thu_chi)} ·{' '}
+                      {tx.hinh_thuc_quy === 'TienMat' ? 'Tiền mặt' : 'Ngân hàng'}
+                    </Text>
+                    <Text style={typography.caption} numberOfLines={2}>
+                      {tx.dien_giai || tx.ma_chung_tu_goc || tx.ma_giao_dich_quy}
+                    </Text>
+                    <Text style={typography.caption}>{tx.ngay_ghi_so}</Text>
+                  </View>
+                  <View style={styles.txRight}>
+                    <Text
+                      style={[
+                        typography.tabular,
+                        { color: inflow ? colors.stEmptyInk : colors.stServingInk },
+                      ]}
+                    >
+                      {inflow ? '+' : '−'}
+                      {formatVnd(tx.so_tien)}
+                    </Text>
+                    <Text style={typography.caption}>Dư {formatVnd(tx.so_du_quy_sau_gd)}</Text>
+                  </View>
                 </View>
-              </View>
-            );
-          })
+              );
+            })}
+          </ScrollableFrame>
         )}
       </AppCard>
     </View>
@@ -177,7 +272,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing[2],
   },
@@ -185,6 +280,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing[1],
+  },
+  inlineRowFlex: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[1],
+  },
+  flexText: {
+    flex: 1,
+    flexShrink: 1,
   },
   walletSplit: {
     flexDirection: 'row',
@@ -232,9 +338,11 @@ const styles = StyleSheet.create({
   },
   txInfo: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   txRight: {
+    flexShrink: 0,
     alignItems: 'flex-end',
     gap: 2,
   },

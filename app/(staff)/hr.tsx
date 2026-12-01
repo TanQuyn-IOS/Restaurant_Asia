@@ -54,6 +54,7 @@ export default function HrScheduleScreen() {
 
   return (
     <ScrollView
+      nestedScrollEnabled
       style={styles.screen}
       contentContainerStyle={styles.container}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
@@ -62,7 +63,7 @@ export default function HrScheduleScreen() {
       <View style={styles.header}>
         <View style={styles.inlineRow}>
           <Users size={20} color={colors.gold} />
-          <Text style={typography.h1}>Nhân sự & Ca trực</Text>
+          <Text style={[typography.h1, { flex: 1 }]}>Nhân sự & Ca trực</Text>
         </View>
         <Text style={[typography.caption, { color: colors.inkMuted }]}>
           Lịch phân công (Ca nào – Giờ nào – Khu vực nào), chấm công Check-in/out & Nghỉ phép 3
@@ -97,7 +98,12 @@ export default function HrScheduleScreen() {
           style={[styles.segmentBtn, activeTab === 'SHIFTS' && styles.segmentBtnActive]}
           accessibilityRole="button"
         >
-          <Text style={[typography.smallBold, activeTab === 'SHIFTS' && { color: colors.white }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            style={[typography.smallBold, activeTab === 'SHIFTS' && { color: colors.white }]}
+          >
             Lịch ca & Chấm công
           </Text>
         </Pressable>
@@ -106,7 +112,12 @@ export default function HrScheduleScreen() {
           style={[styles.segmentBtn, activeTab === 'LEAVES' && styles.segmentBtnActive]}
           accessibilityRole="button"
         >
-          <Text style={[typography.smallBold, activeTab === 'LEAVES' && { color: colors.white }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            style={[typography.smallBold, activeTab === 'LEAVES' && { color: colors.white }]}
+          >
             Nghỉ phép ({snapshot.tbl_don_nghi_phep.length})
           </Text>
         </Pressable>

@@ -5,6 +5,7 @@ import type {
   RoleCode,
   SoQuyDongTien,
 } from '@/types/database';
+import { isValidIsoDateString } from './businessRules';
 
 export interface CashflowSummary {
   openingTotal: number;
@@ -259,8 +260,8 @@ export function validateImportOrderInput(
     errors.tien_da_thanh_toan = 'Tiền thanh toán ngay không được vượt quá tổng giá trị lô hàng.';
   }
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.han_su_dung_lo.trim())) {
-    errors.han_su_dung_lo = 'Nhập hạn sử dụng theo định dạng YYYY-MM-DD.';
+  if (!isValidIsoDateString(input.han_su_dung_lo)) {
+    errors.han_su_dung_lo = 'Nhập hạn sử dụng hợp lệ theo định dạng YYYY-MM-DD.';
   } else if (input.han_su_dung_lo.trim() <= todayIso) {
     errors.han_su_dung_lo = `Hạn sử dụng phải sau ngày hôm nay (${todayIso}).`;
   }
@@ -276,7 +277,16 @@ export function validateImportOrderInput(
 }
 
 const USERNAME_REGEX = /^[a-z0-9._-]{3,50}$/;
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function isValidWorkingAgeBirthDate(isoDate: string): boolean {
+  if (!isValidIsoDateString(isoDate)) return false;
+  const [y, m, d] = isoDate.trim().split('-').map(Number);
+  const birth = new Date(Date.UTC(y, m - 1, d));
+  const now = new Date();
+  const minYear = now.getUTCFullYear() - 80;
+  const maxDate = new Date(Date.UTC(now.getUTCFullYear() - 16, now.getUTCMonth(), now.getUTCDate()));
+  return y >= minYear && birth <= maxDate;
+}
 
 /** Kiểm tra dữ liệu tạo tài khoản nhân viên phía client trước khi gọi POST /api/v1/staff. */
 export function validateCreateStaffInput(raw: CreateStaffAccountInput): {
@@ -301,8 +311,8 @@ export function validateCreateStaffInput(raw: CreateStaffAccountInput): {
   if (cccdDigits.length !== 9 && cccdDigits.length !== 12) {
     fieldErrors.cccd = 'Số CCCD/CMND phải gồm đúng 9 hoặc 12 chữ số.';
   }
-  if (!ISO_DATE_REGEX.test(ngaySinh)) {
-    fieldErrors.ngay_sinh = 'Ngày sinh cần nhập theo định dạng YYYY-MM-DD (đủ 16 tuổi trở lên).';
+  if (!isValidWorkingAgeBirthDate(ngaySinh)) {
+    fieldErrors.ngay_sinh = 'Ngày sinh hợp lệ định dạng YYYY-MM-DD (đủ 16 đến 80 tuổi).';
   }
   if (!raw.ma_vai_tro.trim()) {
     fieldErrors.ma_vai_tro = 'Vui lòng chọn vai trò RBAC.';

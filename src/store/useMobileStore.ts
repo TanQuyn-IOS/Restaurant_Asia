@@ -22,6 +22,7 @@ import {
   classifyLeaveThreeState,
   cloneSnapshot,
   generateEntityId,
+  isValidIsoDateString,
   normalizeSqlDateTimeInput,
   sanitizeSnapshotForClient,
   toSqlTimestamp,
@@ -602,7 +603,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         ma_yeu_cau: generateEntityId('YC', 30),
         ma_ban: maBan,
         loai_yeu_cau: loaiYeuCau,
-        ghi_chu_yeu_cau: ghiChu || `Khách tại ${ban?.ten_ban || maBan} yêu cầu qua Mobile QR`,
+        ghi_chu_yeu_cau: (
+          ghiChu?.trim() || `Khách tại ${ban?.ten_ban || maBan} yêu cầu qua Mobile QR`
+        ).slice(0, 255),
         thoi_gian_gui: toSqlTimestamp(),
         trang_thai_xu_ly: 'ChoXuLy',
       });
@@ -723,7 +726,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         thoi_gian_den: normalizedArrival.value,
         so_nguoi: Math.max(1, Math.round(Number(payload.so_nguoi) || ban.so_ghe)),
         tien_dat_coc: depositAmount,
-        ghi_chu_tiec: payload.ghi_chu_tiec.trim() || null,
+        ghi_chu_tiec: payload.ghi_chu_tiec.trim().slice(0, 255) || null,
         trang_thai_dat: 'DaNhan',
       });
 
@@ -741,7 +744,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           hinh_thuc_quy: 'TaiKhoanNganHang',
           ma_chung_tu_goc: maPhieu,
           so_du_quy_sau_gd: Number(lastBalance) + depositAmount,
-          dien_giai: `Thu tiền đặt cọc ${ban.ten_ban} (${payload.ho_ten.trim()})`,
+          dien_giai: `Thu tiền đặt cọc ${ban.ten_ban} (${payload.ho_ten.trim()})`.slice(0, 255),
         });
       }
 
@@ -884,6 +887,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       );
       if (activeOrder) {
         activeOrder.trang_thai_order = 'DaGiaiPhong';
+      } else {
+        next.tbl_phieu_dat_ban.forEach((p) => {
+          if (p.ma_ban === masterId && p.trang_thai_dat === 'DaNhan') {
+            p.trang_thai_dat = 'DaHuy';
+          }
+        });
       }
 
       next.tbl_ban.forEach((b) => {
@@ -967,7 +976,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         const maChiTiet = generateEntityId('CT', 31);
         const noteWithOrigin = ban.ma_ban_chinh
           ? attachTableOriginTag(item.ghi_chu_mon, ban.ma_ban)
-          : item.ghi_chu_mon.trim() || null;
+          : item.ghi_chu_mon.trim().slice(0, 255) || null;
 
         next.tbl_chi_tiet_don_goi.push({
           ma_chi_tiet_order: maChiTiet,
@@ -1075,6 +1084,20 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return false;
       }
 
+      const cookingItemsCount = next.tbl_chi_tiet_don_goi.filter(
+        (i) => i.ma_order === order.ma_order && i.trang_thai_mon === 'DangCheBien',
+      ).length;
+      if (cookingItemsCount > 0) {
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({
+          lastBannerAlert: {
+            type: 'warning',
+            text: `Còn ${cookingItemsCount} món Bếp đang chế biến — vui lòng chờ Bếp bấm Hoàn thành rồi mới Chốt Bill!`,
+          },
+        });
+        return false;
+      }
+
       const billCalc = calculateCompletedOrderBill(next, order.ma_order);
       if (billCalc.completedItemsCount === 0) {
         tingFeedback.playErrorHaptic().catch(() => {});
@@ -1144,7 +1167,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
       const mon = next.tbl_mon_an.find((m) => m.ma_mon_an === item.ma_mon_an);
       const order = next.tbl_don_goi_mon.find((o) => o.ma_order === item.ma_order);
-      const ban = next.tbl_ban.find((b) => b.ma_ban === order?.ma_ban);
+      if (!order || order.trang_thai_order !== 'DangPhucVu') return;
+      const ban = next.tbl_ban.find((b) => b.ma_ban === order.ma_ban);
       const log = next.tbl_nhat_ky_bep.find((l) => l.ma_chi_tiet_order === maChiTietOrder);
       const nowStr = toSqlTimestamp();
 
@@ -1308,19 +1332,25 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       hoaDon.trang_thai_tt = 'DaThanhToan';
       hoaDon.ma_thu_ngan = authUser?.ma_nhan_vien || hoaDon.ma_thu_ngan || 'NV-TN01';
       hoaDon.xuat_vat = payload.xuat_vat;
-      hoaDon.ma_so_thue_vat = payload.xuat_vat ? (payload.ma_so_thue_vat?.trim() || null) : null;
-      hoaDon.ten_cong_ty_vat = payload.xuat_vat ? (payload.ten_cong_ty_vat?.trim() || null) : null;
+      hoaDon.ma_so_thue_vat = payload.xuat_vat
+        ? payload.ma_so_thue_vat?.trim().slice(0, 20) || null
+        : null;
+      hoaDon.ten_cong_ty_vat = payload.xuat_vat
+        ? payload.ten_cong_ty_vat?.trim().slice(0, 200) || null
+        : null;
 
-      next.tbl_giao_dich_thanh_toan.unshift({
-        ma_giao_dich: maGD,
-        ma_hoa_don: hoaDon.ma_hoa_don,
-        phuong_thuc: payload.phuong_thuc,
-        so_tien_nhan: receivedAmount,
-        tien_thoi: tienThoi,
-        ma_tham_chieu_nh:
-          payload.phuong_thuc === 'TienMat' ? null : generateEntityId('VIETQR', 50),
-        thoi_gian_giao_dich: nowStr,
-      });
+      if (receivedAmount > 0) {
+        next.tbl_giao_dich_thanh_toan.unshift({
+          ma_giao_dich: maGD,
+          ma_hoa_don: hoaDon.ma_hoa_don,
+          phuong_thuc: payload.phuong_thuc,
+          so_tien_nhan: receivedAmount,
+          tien_thoi: tienThoi,
+          ma_tham_chieu_nh:
+            payload.phuong_thuc === 'TienMat' ? null : generateEntityId('VIETQR', 50),
+          thoi_gian_giao_dich: nowStr,
+        });
+      }
 
       const order = next.tbl_don_goi_mon.find((o) => o.ma_order === hoaDon.ma_order);
       if (order) {
@@ -1335,25 +1365,31 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         }
       }
 
-      // Ghi bút toán ThuHoaDon vào Sổ quỹ dòng tiền
-      const lastBalance =
-        next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ?? 125_000_000;
-      next.tbl_so_quy_dong_tien.push({
-        ma_giao_dich_quy: generateEntityId('SQ-HD', 35),
-        ngay_ghi_so: nowStr,
-        loai_thu_chi: 'ThuHoaDon',
-        so_tien: dueAmount,
-        hinh_thuc_quy: payload.phuong_thuc === 'TienMat' ? 'TienMat' : 'TaiKhoanNganHang',
-        ma_chung_tu_goc: maGD,
-        so_du_quy_sau_gd: Number(lastBalance) + dueAmount,
-        dien_giai: `Thu tiền hóa đơn ${hoaDon.ma_hoa_don} (${payload.phuong_thuc})${
-          payload.xuat_vat && hoaDon.ma_so_thue_vat ? ` · Xuất VAT MST ${hoaDon.ma_so_thue_vat}` : ''
-        }`,
-      });
+      // Ghi bút toán ThuHoaDon vào Sổ quỹ dòng tiền (chỉ khi số tiền thực thu > 0 theo CHECK MySQL)
+      if (dueAmount > 0) {
+        const lastBalance =
+          next.tbl_so_quy_dong_tien[next.tbl_so_quy_dong_tien.length - 1]?.so_du_quy_sau_gd ??
+          125_000_000;
+        next.tbl_so_quy_dong_tien.push({
+          ma_giao_dich_quy: generateEntityId('SQ-HD', 35),
+          ngay_ghi_so: nowStr,
+          loai_thu_chi: 'ThuHoaDon',
+          so_tien: dueAmount,
+          hinh_thuc_quy: payload.phuong_thuc === 'TienMat' ? 'TienMat' : 'TaiKhoanNganHang',
+          ma_chung_tu_goc: maGD,
+          so_du_quy_sau_gd: Number(lastBalance) + dueAmount,
+          dien_giai: `Thu tiền hóa đơn ${hoaDon.ma_hoa_don} (${payload.phuong_thuc})${
+            payload.xuat_vat && hoaDon.ma_so_thue_vat ? ` · Xuất VAT MST ${hoaDon.ma_so_thue_vat}` : ''
+          }`.slice(0, 255),
+        });
+      }
 
       persistAndSync(next, 'PAY_INVOICE');
       tingFeedback.playActionImpact().catch(() => {});
-      const successMsg = `Đã thu tiền hóa đơn ${hoaDon.ma_hoa_don} & ghi bút toán ThuHoaDon! Phục vụ có thể bấm nút DELETE giải phóng bàn.`;
+      const successMsg =
+        dueAmount > 0
+          ? `Đã thu tiền hóa đơn ${hoaDon.ma_hoa_don} & ghi bút toán ThuHoaDon! Phục vụ có thể bấm nút DELETE giải phóng bàn.`
+          : `Đã đối trừ đủ tiền đặt cọc và hoàn tất hóa đơn ${hoaDon.ma_hoa_don}! Phục vụ có thể bấm nút DELETE giải phóng bàn.`;
       set({
         snapshot: next,
         lastBannerAlert: { type: 'success', text: successMsg },
@@ -1373,8 +1409,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         return { ok: false, message: msg };
       }
 
-      if (!payload.ma_nhan_vien || !payload.ma_ca || !/^\d{4}-\d{2}-\d{2}$/.test(payload.ngay_lam_viec.trim())) {
-        const msg = 'Vui lòng chọn nhân viên, ca trực và nhập ngày làm việc chuẩn YYYY-MM-DD.';
+      if (!payload.ma_nhan_vien || !payload.ma_ca || !isValidIsoDateString(payload.ngay_lam_viec)) {
+        const msg = 'Vui lòng chọn nhân viên, ca trực và nhập ngày làm việc hợp lệ chuẩn YYYY-MM-DD.';
         set({ lastBannerAlert: { type: 'error', text: msg } });
         return { ok: false, message: msg };
       }
@@ -1454,11 +1490,11 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
       const nowStr = toSqlTimestamp();
       let actionLabel = '';
-      if (!pc.gio_check_in) {
+      if (!pc.gio_check_in && pc.trang_thai_ca === 'ChuaTruc') {
         pc.gio_check_in = nowStr;
         pc.trang_thai_ca = 'DangTruc';
         actionLabel = 'Check-in bắt đầu ca';
-      } else if (!pc.gio_check_out) {
+      } else if (pc.gio_check_in && !pc.gio_check_out && pc.trang_thai_ca === 'DangTruc') {
         pc.gio_check_out = nowStr;
         pc.trang_thai_ca = 'HoanThanh';
         actionLabel = 'Check-out kết thúc ca';
@@ -1479,10 +1515,26 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     submitLeaveRequest: (payload) => {
+      const authUser = get().authUser;
+      if (!authUser) {
+        const msg = 'Vui lòng đăng nhập nhân viên để tạo đơn xin nghỉ phép.';
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'error', text: msg } });
+        return { ok: false, message: msg };
+      }
+      const canChooseAny =
+        authUser.role === 'Manager' || authUser.role === 'HR' || authUser.role === 'Owner';
+      if (!canChooseAny && payload.ma_nhan_vien !== authUser.ma_nhan_vien) {
+        const msg = '[CHẶN PHÂN QUYỀN] Bạn chỉ có thể gửi đơn xin nghỉ phép cho chính mình.';
+        tingFeedback.playErrorHaptic().catch(() => {});
+        set({ lastBannerAlert: { type: 'error', text: msg } });
+        return { ok: false, message: msg };
+      }
+
       const ngayNghi = payload.ngay_nghi.trim();
-      const lyDo = payload.ly_do.trim();
-      if (!payload.ma_nhan_vien || !payload.ma_ca_nghi || !/^\d{4}-\d{2}-\d{2}$/.test(ngayNghi)) {
-        const msg = 'Vui lòng chọn nhân viên, ca nghỉ và nhập ngày nghỉ chuẩn YYYY-MM-DD.';
+      const lyDo = payload.ly_do.trim().slice(0, 255);
+      if (!payload.ma_nhan_vien || !payload.ma_ca_nghi || !isValidIsoDateString(ngayNghi)) {
+        const msg = 'Vui lòng chọn nhân viên, ca nghỉ và nhập ngày nghỉ hợp lệ chuẩn YYYY-MM-DD.';
         set({ lastBannerAlert: { type: 'error', text: msg } });
         return { ok: false, message: msg };
       }
@@ -1498,6 +1550,18 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       }
 
       const next = cloneSnapshot(get().snapshot);
+      const duplicateLeave = next.tbl_don_nghi_phep.find(
+        (d) =>
+          d.ma_nhan_vien === payload.ma_nhan_vien &&
+          d.ngay_nghi === ngayNghi &&
+          d.ma_ca_nghi === payload.ma_ca_nghi &&
+          d.trang_thai_duyet !== 'TuChoi',
+      );
+      if (duplicateLeave) {
+        const msg = 'Nhân viên này đã có đơn xin nghỉ cho đúng ca và ngày đã chọn.';
+        set({ lastBannerAlert: { type: 'warning', text: msg } });
+        return { ok: false, message: msg };
+      }
       const trangThaiNghi = classifyLeaveThreeState(ngayNghi);
 
       next.tbl_don_nghi_phep.unshift({
@@ -1542,32 +1606,47 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
       const next = cloneSnapshot(get().snapshot);
       const don = next.tbl_don_nghi_phep.find((d) => d.ma_don_nghi === maDonNghi);
-      if (!don) return false;
+      if (!don || don.trang_thai_duyet !== 'ChoDuyet') return false;
 
       don.trang_thai_duyet = decision;
       don.trang_thai_nghi = don.trang_thai_nghi || classifyLeaveThreeState(don.ngay_nghi);
 
-      if (decision === 'DaDuyet' && don.ma_nv_thay_ca) {
+      if (decision === 'DaDuyet') {
         const existingShift = next.tbl_phan_cong_ca.find(
           (pc) =>
             pc.ma_nhan_vien === don.ma_nhan_vien &&
             pc.ngay_lam_viec === don.ngay_nghi &&
             pc.ma_ca === don.ma_ca_nghi,
         );
-        if (existingShift) {
-          existingShift.ma_nhan_vien = don.ma_nv_thay_ca;
-        } else {
-          const defaultArea = next.tbl_khu_vuc[0]?.ma_khu_vuc ?? 'KV-T1';
-          next.tbl_phan_cong_ca.unshift({
-            ma_phan_cong: generateEntityId('PC-THAY', 30),
-            ma_nhan_vien: don.ma_nv_thay_ca,
-            ma_ca: don.ma_ca_nghi,
-            ngay_lam_viec: don.ngay_nghi,
-            ma_khu_vuc_truc: defaultArea,
-            gio_check_in: null,
-            gio_check_out: null,
-            trang_thai_ca: 'ChuaTruc',
-          });
+
+        if (don.ma_nv_thay_ca) {
+          const coverAlreadyAssigned = next.tbl_phan_cong_ca.some(
+            (pc) =>
+              pc.ma_nhan_vien === don.ma_nv_thay_ca &&
+              pc.ngay_lam_viec === don.ngay_nghi &&
+              pc.ma_ca === don.ma_ca_nghi,
+          );
+          if (coverAlreadyAssigned) {
+            if (existingShift && existingShift.trang_thai_ca === 'ChuaTruc') {
+              existingShift.trang_thai_ca = 'VangCoPhep';
+            }
+          } else if (existingShift && existingShift.trang_thai_ca === 'ChuaTruc') {
+            existingShift.ma_nhan_vien = don.ma_nv_thay_ca;
+          } else {
+            const defaultArea = next.tbl_khu_vuc[0]?.ma_khu_vuc ?? 'KV-T1';
+            next.tbl_phan_cong_ca.unshift({
+              ma_phan_cong: generateEntityId('PC-THAY', 30),
+              ma_nhan_vien: don.ma_nv_thay_ca,
+              ma_ca: don.ma_ca_nghi,
+              ngay_lam_viec: don.ngay_nghi,
+              ma_khu_vuc_truc: defaultArea,
+              gio_check_in: null,
+              gio_check_out: null,
+              trang_thai_ca: 'ChuaTruc',
+            });
+          }
+        } else if (existingShift && existingShift.trang_thai_ca === 'ChuaTruc') {
+          existingShift.trang_thai_ca = 'VangCoPhep';
         }
       }
 
@@ -1720,6 +1799,14 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       if (!check.valid) {
         const firstMsg = Object.values(check.fieldErrors)[0] || 'Thông tin tài khoản nhân sự chưa hợp lệ.';
         return { ok: false, message: firstMsg, fieldErrors: check.fieldErrors };
+      }
+
+      const selectedRole = get().snapshot.tbl_vai_tro.find(
+        (r) => r.ma_vai_tro === payload.ma_vai_tro.trim(),
+      );
+      if (selectedRole?.ten_vai_tro === 'Owner') {
+        const msg = 'Không được phép tạo mới tài khoản Chủ nhà hàng (Owner).';
+        return { ok: false, message: msg, fieldErrors: { ma_vai_tro: msg } };
       }
 
       const res = await apiClient.createStaffAccount(apiBaseUrl, authToken, payload);

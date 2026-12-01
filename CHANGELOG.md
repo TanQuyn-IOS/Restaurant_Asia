@@ -27,6 +27,20 @@
   - 6 bộ Unit/Integration Test Vitest (`__tests__/*.test.ts`, **41/41 tests xanh**, coverage **95.24%**) kiểm chứng toàn bộ ràng buộc FR-02, FR-11, FR-15, FR-17, FR-19, FR-21, chuyển/ghép/tách bàn, giải mã QR, tra cứu SĐT thành viên, tính tiền/VAT, sổ quỹ/nhập kho/tài khoản, config URL và toàn bộ biên lỗi HTTP/network của `apiClient`.
 
 ### Fixed
+- **Nâng cấp Khung cuộn danh sách (`ScrollableFrame`) & Bảng chọn lọc thu gọn (`FilterSelectPanel`) (`2026-12-01`)**:
+  - Bổ sung `ScrollableFrame` (`nestedScrollEnabled`, `persistentScrollbar`, `maxHeight` co giãn) đóng khung cuộn kiểu hộp chat cho toàn bộ danh sách có thể kéo dài màn hình: Sơ đồ bàn, Chuông Ting, Yêu cầu hỗ trợ QR, Danh sách bàn quét QR, Thực đơn & Món đã gọi, Hàng đợi Bếp KDS & Gạt món, Hóa đơn POS & Danh sách món hoàn thành, Lịch ca trực, Đơn nghỉ phép, Bút toán Sổ quỹ, Nguyên liệu kho, Tài khoản nội bộ và danh sách bàn ghép/chuyển trong Modal.
+  - Bổ sung `FilterSelectPanel` thu gọn toàn bộ dải nút lọc (`Tất cả / Sảnh Đại Tiệc / Tầng 1`, trường phái ẩm thực, trạng thái bàn, nhóm phiếu KDS, hóa đơn POS, ca trực, nghỉ phép, bút toán, tồn kho) và danh sách chọn mục trong `AssignShiftModal`, `CreateLeaveModal`, `ImportStockModal` thành 1 thanh gọn có tìm kiếm nhanh.
+- **Sửa lỗi tràn ngang giao diện (Flexbox Overflow) & chặn tạo thêm tài khoản Owner (`2026-12-01`)**:
+  - Khắc phục triệt để lỗi tràn số tiền, huy hiệu (`StatusBadge`), icon nút (`AppButton`) và nhãn Tab Bar trên màn hình điện thoại hẹp / phóng cỡ chữ Android (`flexShrink: 1`, `minWidth: 0`, `maxWidth: '100%'`, `adjustsFontSizeToFit`, `tabBarAllowFontScaling: false`) trên `ReadOnlyInvoiceView`, `profile.tsx`, `AppButton`, `StatusBadge`, `(staff)/_layout.tsx`, `(qr)/[tableId].tsx`, `order/[tableId].tsx`, `kds.tsx`, `owner.tsx`, `CashflowCard`, `floor.tsx`, `hr.tsx`, `cashier.tsx`, `scan.tsx`, `index.tsx` và toàn bộ các Modal.
+  - Bổ sung cộng `insets.bottom` cho thanh giỏ hàng nổi (`cartBarWrap`) trên màn Gọi món tại bàn và Cổng QR.
+  - Chặn tạo mới tài khoản vai trò Chủ nhà hàng (`Owner`) đồng bộ trên `CreateStaffAccountModal`, `useMobileStore` và Backend `POST /api/v1/staff`.
+- **Rà soát logic vòng 2 — Realtime, MySQL Constraints & RBAC (`2026-12-01`)**:
+  - Chặn sự kiện Socket.IO `acrms:state_updated` reset trắng form đang nhập dở trên 5 modal (`AssignShiftModal`, `CreateLeaveModal`, `ImportStockModal`, `CreateStaffAccountModal`, `OpenTableModal`).
+  - Xử lý hóa đơn `0đ` (tiền đặt cọc bù đủ tổng bill) trong `processReadOnlyInvoicePayment`: không chèn bản ghi `0đ` vi phạm `CHECK (so_tien_nhan > 0)` / `CHECK (so_tien > 0)` trên MySQL.
+  - Chặn Chốt Bill khi còn món `DangCheBien` (`lockBillAndSendToCashier`) và chỉ hiển thị/xử lý KDS cho đơn `DangPhucVu` (`getKdsSortedQueue`, `advanceKdsDishStatus`), ngăn lệch tổng tiền Read-Only POS với danh sách món hoàn thành.
+  - Chuẩn hóa kiểm tra ngày thực tế (`isValidIsoDateString`, chặn `2026-02-31`), tuổi nhân sự 16–80 (`validateCreateStaffInput`), giới hạn độ dài chuỗi ghi chú/lý do/VAT theo `VARCHAR` MySQL.
+  - Đồng bộ quyền KDS khớp Web (`canOperateKdsRole` chỉ cho `Kitchen | Manager | Owner`, `Waitstaff` chỉ theo dõi tiến độ), ẩn món `TamNgung` trên KDS, đồng hồ quá giờ tự cập nhật 30 giây.
+  - Bổ sung RBAC/chống trùng lặp/chống duyệt đúp & kiểm tra trùng ca thay thế cho luồng Nghỉ phép & Chấm công; bảo toàn `vip_flag` & `ma_khach_hang` khi ghép bàn; sửa thông báo trạng thái `DaThanhToan` ở Cổng QR, điều hướng chặn 403 trên màn Owner theo role và đồng bộ `serverDraft`/`onlyMine`.
 - **Rà soát & vá lỗi logic toàn hệ thống (`2026-12-01`)**:
   - Chuẩn hóa thời gian hẹn đặt bàn (`normalizeSqlDateTimeInput`) sang chuẩn `YYYY-MM-DD HH:MM:SS` cho MySQL `DATETIME` trong `ReservationModal.tsx` & `createReservation`, khắc phục lỗi rollback SQL khi truyền `'19:00 hôm nay'`, đồng thời reset form modal mỗi lần mở bàn khác.
   - Gộp/tái sử dụng hồ sơ `tbl_khach_hang` theo SĐT chuẩn hóa khi đặt bàn (`createReservation`), tránh vi phạm ràng buộc `UNIQUE (so_dien_thoai)` trên MySQL.

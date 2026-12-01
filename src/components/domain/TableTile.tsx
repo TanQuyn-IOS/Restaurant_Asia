@@ -68,7 +68,7 @@ export function TableTile({
       <View style={styles.metaList}>
         <View style={styles.metaRow}>
           <Users size={12} color={colors.inkMuted} />
-          <Text style={typography.caption}>
+          <Text style={[typography.caption, styles.metaText]}>
             {table.so_ghe} ghế
             {customerGroup ? ` · ${getCustomerGroupLabel(customerGroup)}` : ''}
           </Text>
@@ -77,14 +77,14 @@ export function TableTile({
         {table.ma_ban_chinh ? (
           <View style={styles.metaRow}>
             <Link2 size={12} color={colors.info} />
-            <Text style={[typography.captionBold, { color: colors.infoInk }]}>
+            <Text style={[typography.captionBold, styles.metaText, { color: colors.infoInk }]}>
               Ghép vào {table.ma_ban_chinh}
             </Text>
           </View>
         ) : mergedChildCount > 0 ? (
           <View style={styles.metaRow}>
             <Link2 size={12} color={colors.info} />
-            <Text style={[typography.captionBold, { color: colors.infoInk }]}>
+            <Text style={[typography.captionBold, styles.metaText, { color: colors.infoInk }]}>
               +{mergedChildCount} bàn phụ
             </Text>
           </View>
@@ -99,7 +99,10 @@ export function TableTile({
         {isPaidReadyForDelete ? (
           <View style={styles.deleteReadyPill}>
             <Trash2 size={12} color={colors.stEmptyInk} />
-            <Text style={[typography.captionBold, { color: colors.stEmptyInk }]}>
+            <Text
+              numberOfLines={1}
+              style={[typography.captionBold, styles.pillText, { color: colors.stEmptyInk }]}
+            >
               Đã TT · Bấm DELETE
             </Text>
           </View>
@@ -108,7 +111,10 @@ export function TableTile({
         {pendingSupportCount > 0 ? (
           <View style={styles.supportPill}>
             <BellRing size={12} color={colors.primary} />
-            <Text style={[typography.captionBold, { color: colors.primary }]}>
+            <Text
+              numberOfLines={1}
+              style={[typography.captionBold, styles.pillText, { color: colors.primary }]}
+            >
               {pendingSupportCount} yêu cầu QR
             </Text>
           </View>
@@ -165,11 +171,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
+  metaText: {
+    flex: 1,
+    flexShrink: 1,
+  },
+  pillText: {
+    flexShrink: 1,
+  },
   deleteReadyPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     backgroundColor: colors.stEmptySoft,
     paddingHorizontal: spacing[2],
     paddingVertical: 3,
@@ -181,6 +195,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     backgroundColor: colors.primarySoft,
     paddingHorizontal: spacing[2],
     paddingVertical: 3,
