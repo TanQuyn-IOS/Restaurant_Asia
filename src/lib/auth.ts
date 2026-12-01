@@ -215,6 +215,14 @@ export function authenticateStaffFromSnapshot(
   }
 
   const staff = snapshot.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien === account.ma_nhan_vien);
+  if (staff?.trang_thai_lam_viec === 'DaNghiViec') {
+    return {
+      ok: false,
+      code: 'ACCOUNT_LOCKED',
+      message: 'Nhân sự này đã nghỉ việc nên tài khoản đăng nhập đã ngừng kích hoạt.',
+    };
+  }
+
   return {
     ok: true,
     user: {

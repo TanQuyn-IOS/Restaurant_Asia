@@ -8,6 +8,12 @@
   - Độc quyền Chủ nhà hàng (chặn 403 đối với phi-Owner): `POST /api/v1/owner/cashflow`, `POST /api/v1/owner/suppliers/:maNhaCungCap/pay-debt`, `POST /api/v1/owner/inventory/adjust`, `PATCH /api/v1/accounts/:maTaiKhoan` (đổi vai trò, khóa/mở khóa, đặt lại mật khẩu; chặn nâng quyền `Owner` và chặn tự khóa/tự hạ quyền).
   - Mọi endpoint đều kiểm tra RBAC phía server, ghi MySQL/TiDB và phát realtime `acrms:state_updated` đã lọc dữ liệu nhạy cảm theo từng vai trò socket.
   - Bổ sung 7 bộ kiểm thử trong `server/restOperations.test.ts` (nâng tổng Web lên 105 tests xanh).
+### Fixed
+- **Rà soát & vá logic đồng bộ, phân quyền, bảng lương và khóa tuần tự MySQL (`server/index.ts`, `server/syncHelpers.ts`, `server/restOperations.ts`, `server/db/mysqlPool.ts`, `src/features/hr/payroll.ts`, `src/lib/auth.ts`):**
+  - Chặn trừ đúp đơn nghỉ phép `DangNghi`/`SapNghi` và giữ đủ số giờ ca tùy chỉnh sau khi chốt chi trả bảng lương (`ngay_chi_tra !== null`); chuyển dấu thời gian ghi sổ trên server sang giờ Việt Nam (`UTC+7`) để không bị lùi ngày lúc `00:00–06:59`.
+  - Hỗ trợ nối bút toán hoàn cọc đặt bàn (`ChiVanHanhKhac` đã đối chứng phiếu `DaHuy`) và chi trả lương (`ChiLuong` của `HR` khớp tổng thực lĩnh mới chốt) trong `mergeClientSnapshotForSync`, đồng thời bảo vệ dữ liệu Sổ quỹ / NCC / Phiếu nhập / Giá vốn của `Owner` nếu client gửi snapshot bị thiếu.
+  - Đổi `/api/v1/staff`, `/api/v1/reset` và `/api/v1/accounts/:id/toggle-lock` sang `emitStateUpdated` lọc theo đúng vai trò từng socket (bỏ `maskedFallback` lộ dữ liệu tài chính cho kết nối chưa xác thực), gắn kèm JWT handshake cho `socketClient` trên Web.
+  - Đồng bộ `tbl_nhan_vien.chuc_vu` ↔ `tbl_tai_khoan.ma_vai_tro` khi Owner cập nhật nhân sự, tự động khóa tài khoản và chặn đăng nhập đối với nhân sự `DaNghiViec`, chặn chuyển khu vực có bàn hoạt động sang `BaoTri` và tuần tự hóa transaction MySQL qua `withMutationLock`.
 
 ## [2.4.0] - 2026-11-30
 ### Added

@@ -500,11 +500,14 @@ export const useRestaurantStore = create<RestaurantStoreState>((set, get) => ({
       // Backend server not running separately; local store works seamlessly
     }
 
-    // 3. Socket.io Realtime Connection
+    // 3. Socket.io Realtime Connection (gắn kèm JWT token để server lọc broadcast đúng vai trò RBAC)
+    const activeToken = get().authToken;
+    const desiredSocketAuth = activeToken ? { token: activeToken } : { role: 'GuestQR' };
     if (!socketClient) {
       socketClient = io({
         path: '/socket.io',
         transports: ['websocket', 'polling'],
+        auth: desiredSocketAuth,
         reconnectionAttempts: 3,
       });
 
@@ -532,6 +535,12 @@ export const useRestaurantStore = create<RestaurantStoreState>((set, get) => ({
           }
         }
       });
+    } else {
+      const currentAuth = (socketClient.auth ?? {}) as { token?: string; role?: string };
+      if ((currentAuth.token || null) !== (activeToken || null)) {
+        socketClient.auth = desiredSocketAuth;
+        socketClient.disconnect().connect();
+      }
     }
   },
 
@@ -684,6 +693,10 @@ export const useRestaurantStore = create<RestaurantStoreState>((set, get) => ({
 
   logoutStaff: () => {
     saveAuthSession(null);
+    if (socketClient) {
+      socketClient.auth = { role: 'GuestQR' };
+      socketClient.disconnect().connect();
+    }
     set({
       authUser: null,
       authToken: null,

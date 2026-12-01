@@ -12,6 +12,7 @@ import {
   resetDatabaseToSeed,
   getDbConnectionStatus,
   logJson,
+  withMutationLock,
 } from './db/mysqlPool';
 import {
   checkLoginRateLimit,
@@ -91,11 +92,25 @@ app.use((req: AuthedRequest, res: Response, next: NextFunction) => {
     const token = authHeader.slice(7).trim();
     const verified = verifyAuthToken(token);
     if (verified) {
-      // Kiểm tra tài khoản chưa bị khóa trong snapshot mới nhất
-      const acc = getCurrentSnapshot().tbl_tai_khoan.find(
+      // Kiểm tra tài khoản chưa bị khóa và nhân sự chưa nghỉ việc trong snapshot mới nhất
+      const curSnap = getCurrentSnapshot();
+      const acc = curSnap.tbl_tai_khoan.find(
         (tk) => tk.ma_tai_khoan === verified.ma_tai_khoan,
       );
-      req.authUser = acc && !acc.trang_thai_khoa ? verified : null;
+      const staff = acc
+        ? curSnap.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien === acc.ma_nhan_vien)
+        : undefined;
+      const roleRow = acc
+        ? curSnap.tbl_vai_tro.find((r) => r.ma_vai_tro === acc.ma_vai_tro)
+        : undefined;
+      req.authUser =
+        acc && !acc.trang_thai_khoa && staff?.trang_thai_lam_viec !== 'DaNghiViec' && roleRow
+          ? {
+              ...verified,
+              role: roleRow.ten_vai_tro,
+              ma_vai_tro: roleRow.ma_vai_tro,
+            }
+          : null;
     } else {
       req.authUser = null;
     }
@@ -162,23 +177,18 @@ function requireRole(allowedRoles: RoleCode[], customErrorMsg?: string) {
   };
 }
 
-/** Phát realtime tới từng socket, lọc theo đúng vai trò nếu client khai báo auth handshake. */
+/** Phát realtime tới từng socket, luôn lọc nghiêm ngặt theo đúng vai trò xác thực (mặc định GuestQR nếu chưa xác thực). */
 function emitStateUpdated(
   merged: DatabaseSnapshot,
   meta: { actionType?: string; tingAlert?: TingNotification | null },
   excludeSocketId?: string,
 ): void {
   const timestamp = new Date().toISOString();
-  const maskedFallback = {
-    ...merged,
-    tbl_tai_khoan: merged.tbl_tai_khoan.map((tk) => ({ ...tk, mat_khau_hash: '••••••••' })),
-  };
 
   for (const sock of io.sockets.sockets.values()) {
     if (excludeSocketId && sock.id === excludeSocketId) continue;
-    const socketRole = sock.data?.socketRole as RoleCode | null | undefined;
-    const snapshotForSocket =
-      socketRole !== undefined ? sanitizeSnapshotForRole(merged, socketRole) : maskedFallback;
+    const socketRole = (sock.data?.socketRole as RoleCode | null | undefined) ?? 'GuestQR';
+    const snapshotForSocket = sanitizeSnapshotForRole(merged, socketRole);
 
     sock.emit('acrms:state_updated', {
       snapshot: snapshotForSocket,
@@ -273,29 +283,31 @@ app.post('/api/v1/auth/change-password', requireAuth, async (req: AuthedRequest,
     return;
   }
 
-  const next = structuredClone(getCurrentSnapshot());
-  const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === req.authUser?.ma_tai_khoan);
-  if (!acc) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài khoản.' } });
-    return;
-  }
+    await withMutationLock(async () => {
+      const next = structuredClone(getCurrentSnapshot());
+      const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === req.authUser?.ma_tai_khoan);
+      if (!acc) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy tài khoản.' } });
+        return;
+      }
 
-  if (!verifyPasswordAgainstHash(String(currentPassword), acc.mat_khau_hash)) {
-    res.status(401).json({
-      error: { code: 'INVALID_CURRENT_PASSWORD', message: 'Mật khẩu hiện tại không đúng.' },
+      if (!verifyPasswordAgainstHash(String(currentPassword), acc.mat_khau_hash)) {
+        res.status(401).json({
+          error: { code: 'INVALID_CURRENT_PASSWORD', message: 'Mật khẩu hiện tại không đúng.' },
+        });
+        return;
+      }
+
+      acc.mat_khau_hash = createSaltedPasswordHash(String(newPassword));
+      await persistSnapshotToMySql(next);
+
+      logJson('INFO', 'Staff changed password', {
+        requestId: req.requestId,
+        username: acc.ten_dang_nhap,
+      });
+      res.json({ status: 'password_updated' });
     });
-    return;
-  }
-
-  acc.mat_khau_hash = createSaltedPasswordHash(String(newPassword));
-  await persistSnapshotToMySql(next);
-
-  logJson('INFO', 'Staff changed password', {
-    requestId: req.requestId,
-    username: acc.ten_dang_nhap,
   });
-  res.json({ status: 'password_updated' });
-});
 
 // 2d. Chủ nhà hàng khóa / mở khóa tài khoản nhân viên (FR-26)
 app.post(
@@ -310,23 +322,34 @@ app.post(
       return;
     }
 
-    const next = structuredClone(getCurrentSnapshot());
-    const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === maTaiKhoan);
-    if (!acc) {
-      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy mã tài khoản.' } });
-      return;
-    }
+    await withMutationLock(async () => {
+      const next = structuredClone(getCurrentSnapshot());
+      const acc = next.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === maTaiKhoan);
+      if (!acc) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy mã tài khoản.' } });
+        return;
+      }
 
-    acc.trang_thai_khoa = !acc.trang_thai_khoa;
-    await persistSnapshotToMySql(next);
+      const targetRole = next.tbl_vai_tro.find((r) => r.ma_vai_tro === acc.ma_vai_tro);
+      if (targetRole?.ten_vai_tro === 'Owner') {
+        res.status(403).json({
+          error: { code: 'OWNER_PROTECTED', message: 'Không thể khóa tài khoản Chủ nhà hàng khác.' },
+        });
+        return;
+      }
 
-    logJson('INFO', 'Owner toggled staff account lock status', {
-      requestId: req.requestId,
-      targetAccount: acc.ten_dang_nhap,
-      locked: acc.trang_thai_khoa,
-    });
-    res.json({
-      data: { ma_tai_khoan: acc.ma_tai_khoan, trang_thai_khoa: acc.trang_thai_khoa },
+      acc.trang_thai_khoa = !acc.trang_thai_khoa;
+      await persistSnapshotToMySql(next);
+      emitStateUpdated(next, { actionType: 'TOGGLE_ACCOUNT_LOCK' });
+
+      logJson('INFO', 'Owner toggled staff account lock status', {
+        requestId: req.requestId,
+        targetAccount: acc.ten_dang_nhap,
+        locked: acc.trang_thai_khoa,
+      });
+      res.json({
+        data: { ma_tai_khoan: acc.ma_tai_khoan, trang_thai_khoa: acc.trang_thai_khoa },
+      });
     });
   },
 );
@@ -337,46 +360,42 @@ app.post(
   requireRole(['Owner'], 'Chỉ Chủ nhà hàng được phép thêm nhân sự và tạo tài khoản đăng nhập mới.'),
   async (req: AuthedRequest, res: Response) => {
     try {
-      const result = createStaffAccountInSnapshot(
-        getCurrentSnapshot(),
-        (req.body ?? {}) as CreateStaffAccountInput,
-      );
+      await withMutationLock(async () => {
+        const result = createStaffAccountInSnapshot(
+          getCurrentSnapshot(),
+          (req.body ?? {}) as CreateStaffAccountInput,
+        );
 
-      if (!result.ok) {
-        res.status(result.statusCode).json({
-          error: {
-            code: result.code,
-            message: result.message,
-            details: result.fieldErrors,
+        if (!result.ok) {
+          res.status(result.statusCode).json({
+            error: {
+              code: result.code,
+              message: result.message,
+              details: result.fieldErrors,
+            },
+          });
+          return;
+        }
+
+        await persistSnapshotToMySql(result.nextSnapshot);
+        emitStateUpdated(result.nextSnapshot, { actionType: 'CREATE_STAFF_ACCOUNT' });
+
+        const safeAccount = { ...result.account, mat_khau_hash: '••••••••' };
+        logJson('INFO', 'Owner created new staff profile and login account', {
+          requestId: req.requestId,
+          createdBy: req.authUser?.ten_dang_nhap,
+          maNhanVien: result.staff.ma_nhan_vien,
+          maTaiKhoan: result.account.ma_tai_khoan,
+          username: result.account.ten_dang_nhap,
+          maVaiTro: result.account.ma_vai_tro,
+        });
+
+        res.status(201).json({
+          data: {
+            staff: result.staff,
+            account: safeAccount,
           },
         });
-        return;
-      }
-
-      await persistSnapshotToMySql(result.nextSnapshot);
-
-      const safeAccount = { ...result.account, mat_khau_hash: '••••••••' };
-      const safeSnapshot = sanitizeSnapshotForRole(result.nextSnapshot, 'Owner');
-      io.emit('acrms:state_updated', {
-        snapshot: safeSnapshot,
-        actionType: 'CREATE_STAFF_ACCOUNT',
-        timestamp: new Date().toISOString(),
-      });
-
-      logJson('INFO', 'Owner created new staff profile and login account', {
-        requestId: req.requestId,
-        createdBy: req.authUser?.ten_dang_nhap,
-        maNhanVien: result.staff.ma_nhan_vien,
-        maTaiKhoan: result.account.ma_tai_khoan,
-        username: result.account.ten_dang_nhap,
-        maVaiTro: result.account.ma_vai_tro,
-      });
-
-      res.status(201).json({
-        data: {
-          staff: result.staff,
-          account: safeAccount,
-        },
       });
     } catch (err) {
       logJson('ERROR', 'Failed to create staff account on /api/v1/staff', {
@@ -459,43 +478,46 @@ async function executeRestMutation<T>(
     return;
   }
 
+  const authActor = req.authUser;
   try {
-    const result = operation(getCurrentSnapshot(), req.authUser);
-    if (!result.ok) {
-      logJson('WARN', 'REST mutation rejected', {
+    await withMutationLock(async () => {
+      const result = operation(getCurrentSnapshot(), authActor);
+      if (!result.ok) {
+        logJson('WARN', 'REST mutation rejected', {
+          requestId: req.requestId,
+          path: req.path,
+          method: req.method,
+          role: authActor.role,
+          code: result.code,
+          status: result.statusCode,
+        });
+        res.status(result.statusCode).json({
+          error: { code: result.code, message: result.message },
+        });
+        return;
+      }
+
+      await persistSnapshotToMySql(result.nextSnapshot);
+      emitStateUpdated(result.nextSnapshot, { actionType: result.actionType });
+
+      const safeSnapshot = sanitizeSnapshotForRole(result.nextSnapshot, authActor.role);
+      logJson('INFO', 'REST mutation persisted', {
         requestId: req.requestId,
         path: req.path,
         method: req.method,
-        role: req.authUser.role,
-        code: result.code,
-        status: result.statusCode,
-      });
-      res.status(result.statusCode).json({
-        error: { code: result.code, message: result.message },
-      });
-      return;
-    }
-
-    await persistSnapshotToMySql(result.nextSnapshot);
-    emitStateUpdated(result.nextSnapshot, { actionType: result.actionType });
-
-    const safeSnapshot = sanitizeSnapshotForRole(result.nextSnapshot, req.authUser.role);
-    logJson('INFO', 'REST mutation persisted', {
-      requestId: req.requestId,
-      path: req.path,
-      method: req.method,
-      actionType: result.actionType,
-      actor: req.authUser.ten_dang_nhap,
-      role: req.authUser.role,
-    });
-
-    res.status(result.statusCode).json({
-      data: {
-        snapshot: safeSnapshot,
         actionType: result.actionType,
-        message: result.message,
-        resultData: result.resultData,
-      },
+        actor: authActor.ten_dang_nhap,
+        role: authActor.role,
+      });
+
+      res.status(result.statusCode).json({
+        data: {
+          snapshot: safeSnapshot,
+          actionType: result.actionType,
+          message: result.message,
+          resultData: result.resultData,
+        },
+      });
     });
   } catch (err) {
     logJson('ERROR', 'Unhandled REST mutation error', {
@@ -643,14 +665,15 @@ app.post('/api/v1/sync', async (req: AuthedRequest, res: Response) => {
       return;
     }
 
-    // Bảo vệ các bảng nhạy cảm trên server & giữ đúng giá vốn + bút toán ThuHoaDon/ThuTienCoc
-    const serverCurrent = getCurrentSnapshot();
-    const role = req.authUser?.role ?? null;
-    const merged = mergeClientSnapshotForSync(serverCurrent, snapshot, role);
+    await withMutationLock(async () => {
+      // Bảo vệ các bảng nhạy cảm trên server & giữ đúng giá vốn + bút toán hợp lệ
+      const serverCurrent = getCurrentSnapshot();
+      const role = req.authUser?.role ?? null;
+      const merged = mergeClientSnapshotForSync(serverCurrent, snapshot, role);
 
-    await persistSnapshotToMySql(merged);
-
-    emitStateUpdated(merged, { actionType, tingAlert });
+      await persistSnapshotToMySql(merged);
+      emitStateUpdated(merged, { actionType, tingAlert });
+    });
 
     res.json({
       status: 'synced',
@@ -671,12 +694,10 @@ app.post(
   '/api/v1/reset',
   requireRole(['Owner'], 'Chỉ Chủ nhà hàng được phép khôi phục dữ liệu mẫu hệ thống.'),
   async (_req: Request, res: Response) => {
-    const fresh = await resetDatabaseToSeed();
-    const safeFresh = sanitizeSnapshotForRole(fresh, 'Owner');
-    io.emit('acrms:state_updated', {
-      snapshot: safeFresh,
-      actionType: 'RESET_SEED_DATA',
-      timestamp: new Date().toISOString(),
+    const safeFresh = await withMutationLock(async () => {
+      const fresh = await resetDatabaseToSeed();
+      emitStateUpdated(fresh, { actionType: 'RESET_SEED_DATA' });
+      return sanitizeSnapshotForRole(fresh, 'Owner');
     });
     res.json({ status: 'reset_complete', data: safeFresh });
   },
@@ -689,11 +710,21 @@ io.on('connection', (socket) => {
   const handshakeAuth = socket.handshake?.auth as { token?: string; role?: string } | undefined;
   if (handshakeAuth?.token) {
     const verified = verifyAuthToken(String(handshakeAuth.token));
+    const curSnap = getCurrentSnapshot();
     const acc = verified
-      ? getCurrentSnapshot().tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === verified.ma_tai_khoan)
+      ? curSnap.tbl_tai_khoan.find((tk) => tk.ma_tai_khoan === verified.ma_tai_khoan)
       : undefined;
-    socket.data.socketRole = verified && acc && !acc.trang_thai_khoa ? verified.role : 'GuestQR';
-  } else if (handshakeAuth?.role === 'GuestQR') {
+    const staff = acc
+      ? curSnap.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien === acc.ma_nhan_vien)
+      : undefined;
+    const roleRow = acc
+      ? curSnap.tbl_vai_tro.find((r) => r.ma_vai_tro === acc.ma_vai_tro)
+      : undefined;
+    socket.data.socketRole =
+      verified && acc && !acc.trang_thai_khoa && staff?.trang_thai_lam_viec !== 'DaNghiViec' && roleRow
+        ? roleRow.ten_vai_tro
+        : 'GuestQR';
+  } else {
     socket.data.socketRole = 'GuestQR';
   }
 
@@ -703,21 +734,17 @@ io.on('connection', (socket) => {
     tingAlert?: TingNotification;
   }) => {
     if (payload?.snapshot?.tbl_ban) {
-      const serverCurrent = getCurrentSnapshot();
-      const socketRole = (socket.data?.socketRole as RoleCode | undefined) ?? null;
-      const safeMerge =
-        socketRole !== undefined && socketRole !== null
-          ? mergeClientSnapshotForSync(serverCurrent, payload.snapshot, socketRole)
-          : {
-              ...payload.snapshot,
-              tbl_tai_khoan: serverCurrent.tbl_tai_khoan,
-            };
-      await persistSnapshotToMySql(safeMerge);
-      emitStateUpdated(
-        safeMerge,
-        { actionType: payload.actionType, tingAlert: payload.tingAlert },
-        socket.id,
-      );
+      await withMutationLock(async () => {
+        const serverCurrent = getCurrentSnapshot();
+        const socketRole = (socket.data?.socketRole as RoleCode | undefined) ?? 'GuestQR';
+        const safeMerge = mergeClientSnapshotForSync(serverCurrent, payload.snapshot, socketRole);
+        await persistSnapshotToMySql(safeMerge);
+        emitStateUpdated(
+          safeMerge,
+          { actionType: payload.actionType, tingAlert: payload.tingAlert },
+          socket.id,
+        );
+      });
     }
   });
 });

@@ -87,6 +87,21 @@ describe('Backend REST Operations — Areas, Tables & Reservations', () => {
     expect(blocked.ok).toBe(false);
     if (!blocked.ok) expect(blocked.statusCode).toBe(409);
 
+    // Area with active/reserved tables cannot be switched to BaoTri
+    const activeTableAreaId = snap.tbl_ban.find((b) => b.trang_thai_ban !== 'Trong')!.ma_khu_vuc;
+    const baoTriBlocked = updateAreaInSnapshot(
+      updated.nextSnapshot,
+      MANAGER_ACTOR,
+      activeTableAreaId,
+      {
+        ten_khu_vuc: 'Sảnh Đang Bận',
+        suc_chua_toi_da: 60,
+        trang_thai: 'BaoTri',
+      },
+    );
+    expect(baoTriBlocked.ok).toBe(false);
+    if (!baoTriBlocked.ok) expect(baoTriBlocked.statusCode).toBe(409);
+
     // Empty area deletes cleanly
     const deleted = deleteAreaInSnapshot(updated.nextSnapshot, MANAGER_ACTOR, 'KV-SANVUON');
     expect(deleted.ok).toBe(true);
@@ -134,6 +149,19 @@ describe('Backend REST Operations — Areas, Tables & Reservations', () => {
       const delBusy = deleteTableInSnapshot(snap, OWNER_ACTOR, busyTable.ma_ban);
       expect(delBusy.ok).toBe(false);
       if (!delBusy.ok) expect(delBusy.statusCode).toBe(409);
+
+      // Moving an occupied/reserved table to another area must also be blocked (409)
+      const otherArea = snap.tbl_khu_vuc.find((k) => k.ma_khu_vuc !== busyTable.ma_khu_vuc);
+      if (otherArea) {
+        const moveBusy = updateTableInSnapshot(snap, OWNER_ACTOR, busyTable.ma_ban, {
+          ten_ban: busyTable.ten_ban,
+          ma_khu_vuc: otherArea.ma_khu_vuc,
+          loai_ban: busyTable.loai_ban,
+          so_ghe: busyTable.so_ghe,
+        });
+        expect(moveBusy.ok).toBe(false);
+        if (!moveBusy.ok) expect(moveBusy.statusCode).toBe(409);
+      }
     }
   });
 
@@ -218,6 +246,47 @@ describe('Backend REST Operations — HR Staff, Shift Definitions & Payroll', ()
     expect(shiftRes.ok).toBe(true);
     if (!shiftRes.ok) return;
     expect(shiftRes.resultData?.gio_bat_dau).toBe('10:30:00');
+
+    // HR cannot change position of staff who already has a login account (prevents RBAC drift)
+    const staffWithAcc = snap.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien === 'NV-PV01')!;
+    const hrEscalate = upsertStaffInSnapshot(
+      snap,
+      HR_ACTOR,
+      {
+        ho_ten: staffWithAcc.ho_ten,
+        so_dien_thoai: staffWithAcc.so_dien_thoai,
+        cccd: staffWithAcc.cccd,
+        ngay_sinh: staffWithAcc.ngay_sinh,
+        chuc_vu: 'QuanLy',
+        luong_co_ban_ca: staffWithAcc.luong_co_ban_ca,
+      },
+      staffWithAcc.ma_nhan_vien,
+    );
+    expect(hrEscalate.ok).toBe(false);
+    if (!hrEscalate.ok) expect(hrEscalate.statusCode).toBe(403);
+
+    // Owner changing position + setting DaNghiViec syncs role & auto-locks linked account
+    const ownerStaffEdit = upsertStaffInSnapshot(
+      snap,
+      OWNER_ACTOR,
+      {
+        ho_ten: staffWithAcc.ho_ten,
+        so_dien_thoai: staffWithAcc.so_dien_thoai,
+        cccd: staffWithAcc.cccd,
+        ngay_sinh: staffWithAcc.ngay_sinh,
+        chuc_vu: 'ThuNgan',
+        luong_co_ban_ca: staffWithAcc.luong_co_ban_ca,
+        trang_thai_lam_viec: 'DaNghiViec',
+      },
+      staffWithAcc.ma_nhan_vien,
+    );
+    expect(ownerStaffEdit.ok).toBe(true);
+    if (!ownerStaffEdit.ok) return;
+    const syncedAcc = ownerStaffEdit.nextSnapshot.tbl_tai_khoan.find(
+      (tk) => tk.ma_nhan_vien === 'NV-PV01',
+    );
+    expect(syncedAcc?.ma_vai_tro).toBe('ROLE-CASHIER');
+    expect(syncedAcc?.trang_thai_khoa).toBe(true);
   });
 
   it('settles unpaid monthly payroll and records a ChiLuong entry in cashbook', () => {
@@ -228,10 +297,15 @@ describe('Backend REST Operations — HR Staff, Shift Definitions & Payroll', ()
     });
     const prevLedgerLen = snap.tbl_so_quy_dong_tien.length;
 
-    const settled = settleMonthlyPayrollInSnapshot(snap, OWNER_ACTOR, {
-      thang_nam: '2026-11',
-      hinh_thuc_quy: 'TaiKhoanNganHang',
-    });
+    const settled = settleMonthlyPayrollInSnapshot(
+      snap,
+      OWNER_ACTOR,
+      {
+        thang_nam: '2026-11',
+        hinh_thuc_quy: 'TaiKhoanNganHang',
+      },
+      '2026-11-24',
+    );
     expect(settled.ok).toBe(true);
     if (!settled.ok) return;
     expect(settled.resultData?.settledCount).toBeGreaterThan(0);
