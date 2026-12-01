@@ -11,7 +11,7 @@ import { useRouter } from 'expo-router';
 import { Bell, BellRing, Check, LayoutGrid } from 'lucide-react-native';
 import type { Ban } from '@/types/database';
 import {
-  canOperateFloorRole,
+  canManageFloorTables,
   canReleaseTableWithDeleteButton,
   getGuestRequestLabel,
 } from '@/domain/businessRules';
@@ -30,7 +30,7 @@ export default function FloorMapScreen() {
   const router = useRouter();
   const authUser = useMobileStore((s) => s.authUser);
   const snapshot = useMobileStore((s) => s.snapshot);
-  const canOperateFloor = canOperateFloorRole(authUser?.role);
+  const canManageFloor = canManageFloorTables(authUser?.role);
   const hasLoadedSnapshot = useMobileStore((s) => s.hasLoadedSnapshot);
   const tingNotifications = useMobileStore((s) => s.tingNotifications);
   const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
@@ -40,6 +40,8 @@ export default function FloorMapScreen() {
   const createReservation = useMobileStore((s) => s.createReservation);
   const transferOrMergeTable = useMobileStore((s) => s.transferOrMergeTable);
   const detachMergedTable = useMobileStore((s) => s.detachMergedTable);
+  const cancelTableReservation = useMobileStore((s) => s.cancelTableReservation);
+  const releaseEmptyTableSession = useMobileStore((s) => s.releaseEmptyTableSession);
   const deleteReleaseTableSession = useMobileStore((s) => s.deleteReleaseTableSession);
   const setQrLockedTableId = useMobileStore((s) => s.setQrLockedTableId);
 
@@ -122,7 +124,9 @@ export default function FloorMapScreen() {
       <View style={styles.header}>
         <Text style={typography.h1}>Sơ đồ bàn thời gian thực</Text>
         <Text style={[typography.caption, { color: colors.inkMuted }]}>
-          Chạm vào bàn để mở bàn, gọi món, chuyển/ghép bàn hoặc bấm DELETE giải phóng bàn.
+          {canManageFloor
+            ? 'Chạm vào bàn để mở bàn, gọi món, chuyển/ghép bàn hoặc bấm DELETE giải phóng bàn.'
+            : 'Chế độ Thu ngân Chỉ xem (FR-17): chạm vào bàn để xem chi tiết món và hóa đơn.'}
         </Text>
       </View>
 
@@ -206,7 +210,7 @@ export default function FloorMapScreen() {
                     <Text style={typography.caption}>{req.ghi_chu_yeu_cau}</Text>
                   ) : null}
                 </View>
-                {canOperateFloor ? (
+                {canManageFloor ? (
                   <AppButton
                     label="Xong"
                     variant="success"
@@ -318,7 +322,7 @@ export default function FloorMapScreen() {
         visible={Boolean(actionTable)}
         table={actionTable}
         snapshot={snapshot}
-        canOperateFloor={canOperateFloor}
+        readOnly={!canManageFloor}
         onClose={() => setActionTable(null)}
         onOpenTable={(t) => setOpenModalTable(t)}
         onReserveTable={(t) => setReserveModalTable(t)}
@@ -329,6 +333,8 @@ export default function FloorMapScreen() {
         }}
         onTransferOrMerge={(src, dst, mode) => transferOrMergeTable(src, dst, mode)}
         onDetachChild={(childId) => detachMergedTable(childId)}
+        onCancelReservation={(id) => cancelTableReservation(id)}
+        onReleaseEmptyTable={(id) => releaseEmptyTableSession(id)}
         onDeleteRelease={(id) => deleteReleaseTableSession(id)}
       />
 
@@ -344,6 +350,7 @@ export default function FloorMapScreen() {
           if (ok) {
             router.push(`/(staff)/order/${encodeURIComponent(payload.ma_ban)}`);
           }
+          return ok;
         }}
       />
 

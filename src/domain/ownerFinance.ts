@@ -5,6 +5,7 @@ import type {
   RoleCode,
   SoQuyDongTien,
 } from '@/types/database';
+import { getLocalIsoDate } from './businessRules';
 
 export interface CashflowSummary {
   openingTotal: number;
@@ -75,6 +76,19 @@ export const ROLE_DEFAULT_SHIFT_SALARY: Record<Exclude<RoleCode, 'GuestQR'>, num
 
 export function isCashflowInflow(type: CashflowType): boolean {
   return type === 'ThuHoaDon' || type === 'ThuTienCoc';
+}
+
+/** Trả về số dư sau giao dịch của bút toán mới nhất theo thời gian ghi sổ (không phụ thuộc thứ tự mảng). */
+export function getLatestCashflowBalance(entries: SoQuyDongTien[], fallback = 0): number {
+  if (entries.length === 0) return fallback;
+  let latest = entries[0];
+  for (let i = 1; i < entries.length; i += 1) {
+    if (entries[i].ngay_ghi_so.localeCompare(latest.ngay_ghi_so) >= 0) {
+      latest = entries[i];
+    }
+  }
+  const balance = Number(latest.so_du_quy_sau_gd);
+  return Number.isFinite(balance) ? balance : fallback;
 }
 
 export function getCashflowTypeLabel(type: CashflowType): string {
@@ -231,7 +245,7 @@ export function enrichInventoryItems(snapshot: DatabaseSnapshot): EnrichedIngred
 
 export function validateImportOrderInput(
   input: ImportOrderInput,
-  todayIso = new Date().toISOString().slice(0, 10),
+  todayIso = getLocalIsoDate(),
 ): ImportOrderValidationResult {
   const errors: Partial<Record<keyof ImportOrderInput, string>> = {};
   const qty = Number(input.so_luong_nhap);
@@ -278,8 +292,28 @@ export function validateImportOrderInput(
 const USERNAME_REGEX = /^[a-z0-9._-]{3,50}$/;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
+function isValidIsoDate(iso: string): boolean {
+  if (!ISO_DATE_REGEX.test(iso)) return false;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function isAtLeastAge(birthIso: string, minAge: number, refIso: string): boolean {
+  const [by, bm, bd] = birthIso.split('-').map(Number);
+  const [ry, rm, rd] = refIso.split('-').map(Number);
+  let age = ry - by;
+  if (rm < bm || (rm === bm && rd < bd)) {
+    age -= 1;
+  }
+  return age >= minAge && age <= 100;
+}
+
 /** Kiểm tra dữ liệu tạo tài khoản nhân viên phía client trước khi gọi POST /api/v1/staff. */
-export function validateCreateStaffInput(raw: CreateStaffAccountInput): {
+export function validateCreateStaffInput(
+  raw: CreateStaffAccountInput,
+  todayIso = getLocalIsoDate(),
+): {
   valid: boolean;
   fieldErrors: StaffAccountFormErrors;
 } {
@@ -301,7 +335,7 @@ export function validateCreateStaffInput(raw: CreateStaffAccountInput): {
   if (cccdDigits.length !== 9 && cccdDigits.length !== 12) {
     fieldErrors.cccd = 'Số CCCD/CMND phải gồm đúng 9 hoặc 12 chữ số.';
   }
-  if (!ISO_DATE_REGEX.test(ngaySinh)) {
+  if (!isValidIsoDate(ngaySinh) || !isAtLeastAge(ngaySinh, 16, todayIso)) {
     fieldErrors.ngay_sinh = 'Ngày sinh cần nhập theo định dạng YYYY-MM-DD (đủ 16 tuổi trở lên).';
   }
   if (!raw.ma_vai_tro.trim()) {

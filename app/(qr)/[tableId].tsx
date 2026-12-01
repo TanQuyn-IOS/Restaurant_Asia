@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Award,
   BellRing,
@@ -31,6 +31,8 @@ import {
 } from '@/domain/businessRules';
 import { lookupGuestMemberByPhone, type GuestMemberProfile } from '@/domain/memberLookup';
 import { parseTableOriginNote } from '@/domain/tableOriginTag';
+import { confirmActionDialog } from '@/services/confirmDialog';
+import { safeDecodeRouteParam } from '@/services/navigation';
 import { useMobileStore } from '@/store/useMobileStore';
 import { colors, fonts, radius, shadows, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
@@ -59,10 +61,13 @@ const CUISINE_FILTERS: { id: 'ALL' | CuisineSchool; label: string }[] = [
  */
 export default function GuestQrTableScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const bottomSafe = Math.max(insets.bottom, spacing[4]);
   const params = useLocalSearchParams<{ tableId: string }>();
-  const tableId = decodeURIComponent(String(params.tableId || ''));
+  const tableId = safeDecodeRouteParam(params.tableId);
 
   const snapshot = useMobileStore((s) => s.snapshot);
+  const hasLoadedSnapshot = useMobileStore((s) => s.hasLoadedSnapshot);
   const refreshStateFromServer = useMobileStore((s) => s.refreshStateFromServer);
   const submitOrderItems = useMobileStore((s) => s.submitOrderItems);
   const linkMemberToTableOrder = useMobileStore((s) => s.linkMemberToTableOrder);
@@ -210,16 +215,16 @@ export default function GuestQrTableScreen() {
   };
 
   const handleExitQrTable = () => {
-    Alert.alert('Đổi bàn quét QR?', 'Bạn sẽ quay lại màn hình quét mã QR bàn mới.', [
-      { text: 'Ở lại bàn này', style: 'cancel' },
-      {
-        text: 'Quét bàn khác',
-        onPress: () => {
-          setQrLockedTableId(null);
-          router.replace('/(qr)/scan');
-        },
+    confirmActionDialog({
+      title: 'Đổi bàn quét QR?',
+      message: 'Bạn sẽ quay lại màn hình quét mã QR bàn mới.',
+      cancelLabel: 'Ở lại bàn này',
+      confirmLabel: 'Quét bàn khác',
+      onConfirm: () => {
+        setQrLockedTableId(null);
+        router.replace('/(qr)/scan');
       },
-    ]);
+    });
   };
 
   const onRefresh = async () => {
@@ -227,6 +232,23 @@ export default function GuestQrTableScreen() {
     await refreshStateFromServer(true);
     setRefreshing(false);
   };
+
+  if (hasLoadedSnapshot && !table) {
+    return (
+      <View style={styles.screen}>
+        <EmptyState
+          icon={<UtensilsCrossed size={26} color={colors.primary} />}
+          title="Không tìm thấy mã bàn hợp lệ"
+          description={`Mã bàn "${tableId || 'trống'}" không tồn tại trong hệ thống nhà hàng. Vui lòng quét lại mã QR đặt trên bàn ăn.`}
+          actionLabel="Quay lại quét QR bàn"
+          onAction={() => {
+            setQrLockedTableId(null);
+            router.replace('/(qr)/scan');
+          }}
+        />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.screen}>
@@ -301,7 +323,7 @@ export default function GuestQrTableScreen() {
 
       <ScrollView
         style={styles.body}
-        contentContainerStyle={styles.bodyContent}
+        contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomSafe + 94 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
       >
@@ -599,25 +621,25 @@ export default function GuestQrTableScreen() {
 
       {/* Thanh giỏ hàng nổi ở cạnh dưới khi khách đã chọn món */}
       {cartTotalQty > 0 && activeTab === 'menu' ? (
-        <View style={styles.cartBarWrap}>
+        <View style={[styles.cartBarWrap, { bottom: bottomSafe }]}>
           <Pressable
             onPress={() => setCartVisible(true)}
             style={styles.cartBar}
             accessibilityRole="button"
             accessibilityLabel="Xem giỏ hàng gọi món"
           >
-            <View style={styles.inlineRow}>
+            <View style={[styles.inlineRow, { flex: 1, marginRight: spacing[2] }]}>
               <View style={styles.cartBadge}>
                 <ShoppingBag size={16} color={colors.primary} />
                 <Text style={[typography.captionBold, { color: colors.primary }]}>
                   {cartTotalQty}
                 </Text>
               </View>
-              <View>
-                <Text style={[typography.smallBold, { color: colors.white }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[typography.smallBold, { color: colors.white }]} numberOfLines={1}>
                   Xem giỏ & Gửi Bếp
                 </Text>
-                <Text style={[typography.caption, { color: colors.primarySoft }]}>
+                <Text style={[typography.caption, { color: colors.primarySoft }]} numberOfLines={1}>
                   Chỉnh độ cay & ghi chú từng món
                 </Text>
               </View>

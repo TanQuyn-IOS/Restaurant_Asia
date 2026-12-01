@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -26,7 +26,7 @@ import type { CuisineSchool, MonAn } from '@/types/database';
 import {
   calculateCompletedOrderBill,
   canCancelOrderItem,
-  canOperateFloorRole,
+  canLockBillForOrder,
   canReleaseTableWithDeleteButton,
   formatVnd,
   getCustomerGroupLabel,
@@ -34,6 +34,8 @@ import {
   getTableStatusLabel,
 } from '@/domain/businessRules';
 import { parseTableOriginNote } from '@/domain/tableOriginTag';
+import { confirmActionDialog } from '@/services/confirmDialog';
+import { safeDecodeRouteParam } from '@/services/navigation';
 import { useMobileStore } from '@/store/useMobileStore';
 import { colors, fonts, radius, shadows, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
@@ -56,8 +58,10 @@ const CUISINES: { id: 'ALL' | CuisineSchool; label: string }[] = [
 
 export default function WaitstaffTableOrderScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const bottomSafe = Math.max(insets.bottom, spacing[4]);
   const params = useLocalSearchParams<{ tableId: string }>();
-  const tableId = decodeURIComponent(String(params.tableId || ''));
+  const tableId = safeDecodeRouteParam(params.tableId);
 
   const authUser = useMobileStore((s) => s.authUser);
   const snapshot = useMobileStore((s) => s.snapshot);
@@ -80,7 +84,6 @@ export default function WaitstaffTableOrderScreen() {
     setCartVisible(false);
   }, [tableId]);
 
-  const canOperateFloor = canOperateFloorRole(authUser?.role);
   const table = snapshot.tbl_ban.find((b) => b.ma_ban === tableId);
   const masterId = table?.ma_ban_chinh || table?.ma_ban || tableId;
   const masterTable = snapshot.tbl_ban.find((b) => b.ma_ban === masterId);
@@ -88,7 +91,11 @@ export default function WaitstaffTableOrderScreen() {
     (o) => o.ma_ban === masterId && o.trang_thai_order !== 'DaGiaiPhong',
   );
 
-  const canAddOrModify = canOperateFloor && activeOrder?.trang_thai_order === 'DangPhucVu';
+  const isReadOnlyCashier = authUser?.role === 'Cashier';
+  const canAddOrModify = activeOrder?.trang_thai_order === 'DangPhucVu' && !isReadOnlyCashier;
+  const lockBillCheck = activeOrder
+    ? canLockBillForOrder(snapshot, activeOrder.ma_order)
+    : { allowed: false, reason: 'Chưa có phiên phục vụ.' };
 
   const orderItems = useMemo(() => {
     if (!activeOrder) return [];
@@ -174,18 +181,16 @@ export default function WaitstaffTableOrderScreen() {
 
   const confirmLockBill = () => {
     if (!billCalc) return;
-    Alert.alert(
-      'Xác nhận đối chiếu & Chốt Bill?',
-      `Tổng tiền ${billCalc.completedItemsCount} món hoàn thành: ${formatVnd(billCalc.tongTienPhaiTra)}. Các món đang ở trạng thái Chờ bếp sẽ tự hủy, bàn chuyển sang quầy Thu ngân (Read-Only).`,
-      [
-        { text: 'Kiểm tra thêm', style: 'cancel' },
-        {
-          text: 'Chốt Bill ngay',
-          style: 'destructive',
-          onPress: () => lockBillAndSendToCashier(tableId),
-        },
-      ],
-    );
+    confirmActionDialog({
+      title: 'Xác nhận đối chiếu & Chốt Bill?',
+      message: `Tổng tiền ${billCalc.completedItemsCount} món hoàn thành: ${formatVnd(billCalc.tongTienPhaiTra)}. Các món đang ở trạng thái Chờ bếp sẽ tự hủy, bàn chuyển sang quầy Thu ngân (Read-Only).`,
+      cancelLabel: 'Kiểm tra thêm',
+      confirmLabel: 'Chốt Bill ngay',
+      destructive: true,
+      onConfirm: () => {
+        lockBillAndSendToCashier(tableId);
+      },
+    });
   };
 
   const onRefresh = async () => {
@@ -260,7 +265,7 @@ export default function WaitstaffTableOrderScreen() {
 
       <ScrollView
         style={styles.body}
-        contentContainerStyle={styles.bodyContent}
+        contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomSafe + 94 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
       >
@@ -402,15 +407,29 @@ export default function WaitstaffTableOrderScreen() {
                   </View>
                 </View>
 
-                {canAddOrModify ? (
-                  <AppButton
-                    label="CHỐT BILL · Chuyển sang Thu ngân"
-                    variant="primary"
-                    disabled={billCalc.completedItemsCount === 0}
-                    onPress={confirmLockBill}
-                    fullWidth
-                  />
-                ) : canOperateFloor ? (
+                {isReadOnlyCashier ? (
+                  <View style={styles.lockedRow}>
+                    <Lock size={14} color={colors.stServingInk} />
+                    <Text style={[typography.captionBold, { flex: 1, color: colors.stServingInk }]}>
+                      Thu ngân ở chế độ CHỈ ĐỌC (FR-17): không thể gọi thêm, hủy món hoặc chốt Bill.
+                    </Text>
+                  </View>
+                ) : activeOrder?.trang_thai_order === 'DangPhucVu' ? (
+                  <>
+                    <AppButton
+                      label="CHỐT BILL · Chuyển sang Thu ngân"
+                      variant="primary"
+                      disabled={!lockBillCheck.allowed}
+                      onPress={confirmLockBill}
+                      fullWidth
+                    />
+                    {!lockBillCheck.allowed && lockBillCheck.reason ? (
+                      <Text style={[typography.caption, { color: colors.stBookedInk }]}>
+                        {lockBillCheck.reason}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : (
                   <AppButton
                     label="DELETE · Dọn sạch & Giải phóng bàn"
                     variant={deleteCheck.allowed ? 'success' : 'danger'}
@@ -423,7 +442,7 @@ export default function WaitstaffTableOrderScreen() {
                     }}
                     fullWidth
                   />
-                ) : null}
+                )}
               </AppCard>
             ) : null}
           </View>
@@ -481,14 +500,14 @@ export default function WaitstaffTableOrderScreen() {
       </ScrollView>
 
       {cartQty > 0 && tab === 'menu' ? (
-        <View style={styles.cartBarWrap}>
+        <View style={[styles.cartBarWrap, { bottom: bottomSafe }]}>
           <Pressable onPress={() => setCartVisible(true)} style={styles.cartBar}>
-            <View style={styles.inlineRow}>
+            <View style={[styles.inlineRow, { flex: 1, marginRight: spacing[2] }]}>
               <View style={styles.cartBadge}>
                 <ShoppingBag size={16} color={colors.primary} />
                 <Text style={[typography.captionBold, { color: colors.primary }]}>{cartQty}</Text>
               </View>
-              <Text style={[typography.smallBold, { color: colors.white }]}>
+              <Text style={[typography.smallBold, { color: colors.white, flex: 1 }]} numberOfLines={1}>
                 Xem giỏ & Đẩy xuống KDS
               </Text>
             </View>

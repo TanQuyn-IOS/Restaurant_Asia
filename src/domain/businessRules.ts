@@ -22,6 +22,34 @@ export function toSqlTimestamp(date = new Date()): string {
   return date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** Trả về ngày theo lịch địa phương (YYYY-MM-DD), tránh lệch ngày 00:00–07:00 UTC+7. */
+export function getLocalIsoDate(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/** Sinh mã định danh ngắn gọn bảo đảm không trùng trong tập mã hiện có. */
+export function generateCompactId(prefix: string, existingIds: Set<string>, maxLen = 24): string {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const tail = Date.now().toString(36).slice(-5).toUpperCase();
+    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const candidate = `${prefix}${tail}${rand}`.slice(0, maxLen);
+    if (!existingIds.has(candidate)) {
+      existingIds.add(candidate);
+      return candidate;
+    }
+  }
+  let seq = existingIds.size + 1;
+  while (existingIds.has(`${prefix}${seq}`.slice(0, maxLen))) {
+    seq += 1;
+  }
+  const fallback = `${prefix}${seq}`.slice(0, maxLen);
+  existingIds.add(fallback);
+  return fallback;
+}
+
 export function formatVnd(amount: number): string {
   const safe = Math.round(Number(amount) || 0);
   return `${safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ`;
@@ -229,6 +257,112 @@ export function canReleaseTableWithDeleteButton(
 }
 
 /**
+ * Kiểm tra điều kiện Chốt Bill: phải có ít nhất 1 món hoàn thành và không còn món đang nấu dở trên KDS.
+ */
+export function canLockBillForOrder(
+  snapshot: DatabaseSnapshot,
+  maOrder: string,
+): { allowed: boolean; reason?: string } {
+  const order = snapshot.tbl_don_goi_mon.find((o) => o.ma_order === maOrder);
+  if (!order || order.trang_thai_order !== 'DangPhucVu') {
+    return { allowed: false, reason: 'Không tìm thấy phiên phục vụ đang mở để chốt Bill.' };
+  }
+
+  const items = snapshot.tbl_chi_tiet_don_goi.filter((i) => i.ma_order === maOrder);
+  const cookingCount = items.filter((i) => i.trang_thai_mon === 'DangCheBien').length;
+  if (cookingCount > 0) {
+    return {
+      allowed: false,
+      reason: `Bếp đang chế biến ${cookingCount} món chưa hoàn thành, vui lòng chờ Bếp xong trước khi Chốt Bill!`,
+    };
+  }
+
+  const completedCount = items.filter(
+    (i) => i.trang_thai_mon === 'HoanThanh' || i.trang_thai_mon === 'DaPhucVu',
+  ).length;
+  if (completedCount === 0) {
+    return {
+      allowed: false,
+      reason: 'Chưa có món ăn nào Bếp bấm Hoàn thành, chưa thể chốt Bill tính tiền!',
+    };
+  }
+
+  return { allowed: true };
+}
+
+/** Kiểm tra có thể hủy phiếu đặt bàn trước (chỉ khi bàn đang ở trạng thái DaDat). */
+export function canCancelTableReservation(
+  snapshot: DatabaseSnapshot,
+  maBan: string,
+): { allowed: boolean; reason?: string } {
+  const ban = snapshot.tbl_ban.find((b) => b.ma_ban === maBan);
+  if (!ban) return { allowed: false, reason: 'Không tìm thấy mã bàn.' };
+  if (ban.trang_thai_ban !== 'DaDat') {
+    return { allowed: false, reason: 'Chỉ hủy được đặt trước khi bàn đang ở trạng thái Đã đặt.' };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Chỉ cho phép đóng phiên bàn vừa mở khi bàn chưa phát sinh bất kỳ món gọi nào (không bỏ qua chốt chặn FR-02).
+ */
+export function canReleaseEmptyTableSession(
+  snapshot: DatabaseSnapshot,
+  maBan: string,
+): { allowed: boolean; reason?: string } {
+  const ban = snapshot.tbl_ban.find((b) => b.ma_ban === maBan);
+  if (!ban) return { allowed: false, reason: 'Không tìm thấy mã bàn.' };
+  if (ban.ma_ban_chinh) {
+    return { allowed: false, reason: 'Bàn đang là bàn phụ ghép nhóm, hãy dùng thao tác Tách bàn.' };
+  }
+  if (ban.trang_thai_ban !== 'DangPhucVu') {
+    return { allowed: false, reason: 'Chỉ đóng nhanh được phiên bàn đang phục vụ chưa có món.' };
+  }
+
+  const order = snapshot.tbl_don_goi_mon.find(
+    (o) => o.ma_ban === ban.ma_ban && o.trang_thai_order === 'DangPhucVu',
+  );
+  if (!order) {
+    return { allowed: false, reason: 'Không tìm thấy đơn phục vụ đang mở.' };
+  }
+
+  const hasInvoice = snapshot.tbl_hoa_don.some(
+    (h) => h.ma_order === order.ma_order && h.trang_thai_tt !== 'DaHuy',
+  );
+  if (hasInvoice) {
+    return { allowed: false, reason: 'Bàn đã lập hóa đơn, cần thanh toán và dùng nút DELETE.' };
+  }
+
+  const activeItems = snapshot.tbl_chi_tiet_don_goi.filter(
+    (i) => i.ma_order === order.ma_order && i.trang_thai_mon !== 'DaHuy',
+  );
+  if (activeItems.length > 0) {
+    return {
+      allowed: false,
+      reason: 'Bàn đã gọi món, cần hoàn tất phục vụ & thanh toán trước khi giải phóng (FR-02).',
+    };
+  }
+
+  return { allowed: true };
+}
+
+/** Chỉ Phục vụ, Quản lý sảnh và Chủ nhà hàng được điều phối mở/chuyển/ghép/tách/hủy/DELETE bàn. */
+export function canManageFloorTables(role: RoleCode | undefined | null): boolean {
+  return role === 'Waitstaff' || role === 'Manager' || role === 'Owner';
+}
+
+/** Chặn chuyển trạng thái KDS lặp hoặc nhảy cóc gây trừ kho BOM nhiều lần. */
+export function canTransitionKdsStatus(
+  currentStatus: OrderItemStatus,
+  nextStatus: 'DangCheBien' | 'HoanThanh',
+): boolean {
+  if (nextStatus === 'DangCheBien') {
+    return currentStatus === 'ChoCheBien';
+  }
+  return currentStatus === 'DangCheBien';
+}
+
+/**
  * FR-17 & FR-19: Kiểm tra quyền RBAC cho các thao tác nhạy cảm.
  */
 export function verifyRbacPermission(
@@ -262,7 +396,7 @@ export function verifyRbacPermission(
  * FR-21: Phân loại 3 trạng thái nghỉ phép ĐÃ NGHỈ - ĐANG NGHỈ - SẮP NGHỈ.
  */
 export function classifyLeaveThreeState(ngayNghi: string, referenceDate?: string): LeaveThreeState {
-  const ref = referenceDate ?? new Date().toISOString().slice(0, 10);
+  const ref = referenceDate ?? getLocalIsoDate();
   if (ngayNghi < ref) return 'DaNghi';
   if (ngayNghi === ref) return 'DangNghi';
   return 'SapNghi';
@@ -314,7 +448,7 @@ export function getKdsSortedQueue(snapshot: DatabaseSnapshot, nowMs = Date.now()
       continue;
     }
     const order = orderMap.get(item.ma_order);
-    if (!order || order.trang_thai_order === 'DaGiaiPhong') {
+    if (!order || order.trang_thai_order !== 'DangPhucVu') {
       continue;
     }
 
@@ -396,12 +530,9 @@ export function getVisibleStaffTabsForRole(role: RoleCode | undefined | null): S
   };
 }
 
-/**
- * Vai trò được phép thao tác nghiệp vụ sảnh (mở bàn, đặt bàn, ghép/chuyển/tách, gọi món phục vụ, chốt bill, DELETE bàn).
- * Khớp Web floorHelpers.ts: Thu ngân (Cashier), Bếp (Kitchen), Nhân sự (HR) chỉ được xem sơ đồ bàn.
- */
+/** Alias khớp Web floorHelpers.ts: Phục vụ, Quản lý sảnh và Chủ nhà hàng được thao tác sảnh. */
 export function canOperateFloorRole(role: RoleCode | undefined | null): boolean {
-  return role === 'Owner' || role === 'Manager' || role === 'Waitstaff';
+  return canManageFloorTables(role);
 }
 
 /** Vai trò được phép cập nhật trạng thái món trên Bếp KDS hoặc bật/tắt Còn món/Hết món. */
@@ -410,9 +541,7 @@ export function canOperateKdsRole(role: RoleCode | undefined | null): boolean {
 }
 
 /**
- * Ràng buộc chuyển trạng thái món KDS một chiều:
- * ChoCheBien -> DangCheBien -> HoanThanh (hoặc ChoCheBien -> HoanThanh).
- * Chặn double-tap Hoàn thành gây trừ định mức BOM 2 lần hoặc lùi trạng thái.
+ * Ràng buộc chuyển trạng thái món KDS một chiều (hỗ trợ cả ChoCheBien -> HoanThanh).
  */
 export function canTransitionKdsDishStatus(
   current: OrderItemStatus,

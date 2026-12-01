@@ -1,12 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   calculateCompletedOrderBill,
+  canCancelOrderItem,
+  canCancelTableReservation,
+  canLockBillForOrder,
+  canManageFloorTables,
+  canReleaseEmptyTableSession,
   canReleaseTableWithDeleteButton,
+  canTransitionKdsStatus,
   cloneSnapshot,
+  generateCompactId,
   getCuisineSchoolLabel,
   getCustomerGroupLabel,
   getGuestRequestLabel,
   getKdsSortedQueue,
+  getLocalIsoDate,
   getOrderItemStatusLabel,
   getRoleLabel,
   getTableStatusLabel,
@@ -23,7 +31,9 @@ import {
   calculateCashflowSummary,
   enrichInventoryItems,
   getCashflowTypeLabel,
+  getLatestCashflowBalance,
   shortSupplierName,
+  validateCreateStaffInput,
   validateImportOrderInput,
 } from '@/domain/ownerFinance';
 import {
@@ -40,7 +50,7 @@ import { resolveTableFromQrInput } from '@/domain/qrParser';
 import { lookupGuestMemberByPhone } from '@/domain/memberLookup';
 import { apiClient } from '@/services/apiClient';
 import { DEFAULT_RENDER_API_URL, getDefaultApiUrl, normalizeServerUrl } from '@/services/config';
-import { safeGoBack } from '@/services/navigation';
+import { safeDecodeRouteParam, safeGoBack } from '@/services/navigation';
 import { EMPTY_DATABASE_SNAPSHOT, type DatabaseSnapshot } from '@/types/database';
 
 function makeFullSnap(): DatabaseSnapshot {
@@ -637,5 +647,171 @@ describe('P4-01 — Services Config & Full apiClient Integration Coverage', () =
     );
     expect(backWithoutHistory).not.toHaveBeenCalled();
     expect(replaceWithoutHistory).toHaveBeenCalledWith('/(staff)/profile');
+  });
+
+  it('decodes route params safely, generates non-colliding IDs, and formats local dates', () => {
+    expect(safeDecodeRouteParam('B-101')).toBe('B-101');
+    expect(safeDecodeRouteParam(['VIP%2001', 'B-102'])).toBe('VIP 01');
+    expect(safeDecodeRouteParam(undefined)).toBe('');
+    expect(safeDecodeRouteParam('%E0%A4%A')).toBe('%E0%A4%A');
+
+    expect(getLocalIsoDate(new Date(2026, 11, 1, 0, 30, 0))).toBe('2026-12-01');
+
+    const ids = new Set<string>();
+    for (let i = 0; i < 50; i += 1) {
+      const id = generateCompactId('ORD-', ids, 20);
+      expect(id.startsWith('ORD-')).toBe(true);
+      expect(id.length).toBeLessThanOrEqual(20);
+    }
+    expect(ids.size).toBe(50);
+  });
+
+  it('enforces bill lock, empty/reserved table release guards, latest cashflow, and staff age', () => {
+    const snap = makeFullSnap();
+
+    // Empty DangPhucVu table can be closed cleanly; once an item is added it is blocked (FR-02)
+    expect(canReleaseEmptyTableSession(snap, 'B-101').allowed).toBe(true);
+    expect(canCancelTableReservation(snap, 'B-103').allowed).toBe(false);
+    snap.tbl_ban[2].trang_thai_ban = 'DaDat';
+    expect(canCancelTableReservation(snap, 'B-103').allowed).toBe(true);
+
+    // Bill lock guard: blocked with 0 completed items or DangCheBien items
+    expect(canLockBillForOrder(snap, 'ORD-101').allowed).toBe(false);
+    snap.tbl_chi_tiet_don_goi.push(
+      {
+        ma_chi_tiet_order: 'CT-DONE',
+        ma_order: 'ORD-101',
+        ma_mon_an: 'MON-01',
+        so_luong: 1,
+        don_gia_thoi_diem: 150_000,
+        muc_do_cay_yc: 0,
+        ghi_chu_mon: null,
+        lan_goi: 1,
+        nguon_goi: 'Waitstaff',
+        thoi_gian_goi: '2026-12-01 11:02:00',
+        trang_thai_mon: 'HoanThanh',
+      },
+      {
+        ma_chi_tiet_order: 'CT-COOKING',
+        ma_order: 'ORD-101',
+        ma_mon_an: 'MON-01',
+        so_luong: 1,
+        don_gia_thoi_diem: 150_000,
+        muc_do_cay_yc: 0,
+        ghi_chu_mon: null,
+        lan_goi: 1,
+        nguon_goi: 'Waitstaff',
+        thoi_gian_goi: '2026-12-01 11:03:00',
+        trang_thai_mon: 'DangCheBien',
+      },
+    );
+    expect(canReleaseEmptyTableSession(snap, 'B-101').allowed).toBe(false);
+    expect(canLockBillForOrder(snap, 'ORD-101').allowed).toBe(false);
+    expect(canCancelOrderItem('DangCheBien').allowed).toBe(false);
+
+    snap.tbl_chi_tiet_don_goi[1].trang_thai_mon = 'HoanThanh';
+    expect(canLockBillForOrder(snap, 'ORD-101').allowed).toBe(true);
+
+    // KDS skips ChoThanhToan orders
+    snap.tbl_don_goi_mon[0].trang_thai_order = 'ChoThanhToan';
+    snap.tbl_chi_tiet_don_goi.push({
+      ma_chi_tiet_order: 'CT-LOCKED-WAIT',
+      ma_order: 'ORD-101',
+      ma_mon_an: 'MON-01',
+      so_luong: 1,
+      don_gia_thoi_diem: 150_000,
+      muc_do_cay_yc: 0,
+      ghi_chu_mon: null,
+      lan_goi: 1,
+      nguon_goi: 'Waitstaff',
+      thoi_gian_goi: '2026-12-01 11:04:00',
+      trang_thai_mon: 'ChoCheBien',
+    });
+    expect(getKdsSortedQueue(snap)).toHaveLength(0);
+
+    // Chronological latest balance regardless of DESC array order
+    expect(getLatestCashflowBalance([], 0)).toBe(0);
+    expect(
+      getLatestCashflowBalance([
+        {
+          ma_giao_dich_quy: 'SQ-NEW',
+          ngay_ghi_so: '2026-12-01 12:00:00',
+          loai_thu_chi: 'ThuHoaDon',
+          so_tien: 500_000,
+          hinh_thuc_quy: 'TienMat',
+          ma_chung_tu_goc: 'GD-2',
+          so_du_quy_sau_gd: 105_500_000,
+          dien_giai: null,
+        },
+        {
+          ma_giao_dich_quy: 'SQ-OLD',
+          ngay_ghi_so: '2026-12-01 09:00:00',
+          loai_thu_chi: 'ThuHoaDon',
+          so_tien: 200_000,
+          hinh_thuc_quy: 'TienMat',
+          ma_chung_tu_goc: 'GD-1',
+          so_du_quy_sau_gd: 105_000_000,
+          dien_giai: null,
+        },
+      ]),
+    ).toBe(105_500_000);
+
+    // Staff calendar & age >= 16 check
+    const underage = validateCreateStaffInput(
+      {
+        ho_ten: 'Nguyễn Văn Trẻ',
+        so_dien_thoai: '0905112233',
+        cccd: '048099112233',
+        ngay_sinh: '2015-01-01',
+        ma_vai_tro: 'ROLE-WAITSTAFF',
+        luong_co_ban_ca: 220_000,
+        ten_dang_nhap: 'waiter.young',
+        mat_khau: '123456',
+      },
+      '2026-12-01',
+    );
+    expect(underage.valid).toBe(false);
+    expect(underage.fieldErrors.ngay_sinh).toBeTruthy();
+
+    const impossibleDate = validateCreateStaffInput(
+      {
+        ho_ten: 'Nguyễn Văn Sai',
+        so_dien_thoai: '0905112233',
+        cccd: '048099112233',
+        ngay_sinh: '2000-02-31',
+        ma_vai_tro: 'ROLE-WAITSTAFF',
+        luong_co_ban_ca: 220_000,
+        ten_dang_nhap: 'waiter.baddate',
+        mat_khau: '123456',
+      },
+      '2026-12-01',
+    );
+    expect(impossibleDate.valid).toBe(false);
+    expect(impossibleDate.fieldErrors.ngay_sinh).toBeTruthy();
+  });
+
+  it('enforces floor management RBAC and KDS state transitions (prevents duplicate BOM deduction)', () => {
+    expect(canManageFloorTables('Waitstaff')).toBe(true);
+    expect(canManageFloorTables('Manager')).toBe(true);
+    expect(canManageFloorTables('Owner')).toBe(true);
+
+    expect(canManageFloorTables('Kitchen')).toBe(false);
+    expect(canManageFloorTables('Cashier')).toBe(false);
+    expect(canManageFloorTables('HR')).toBe(false);
+    expect(canManageFloorTables('GuestQR')).toBe(false);
+    expect(canManageFloorTables(null)).toBe(false);
+    expect(canManageFloorTables(undefined)).toBe(false);
+
+    expect(canTransitionKdsStatus('ChoCheBien', 'DangCheBien')).toBe(true);
+    expect(canTransitionKdsStatus('DangCheBien', 'HoanThanh')).toBe(true);
+
+    expect(canTransitionKdsStatus('ChoCheBien', 'HoanThanh')).toBe(false);
+    expect(canTransitionKdsStatus('DangCheBien', 'DangCheBien')).toBe(false);
+    expect(canTransitionKdsStatus('HoanThanh', 'DangCheBien')).toBe(false);
+    expect(canTransitionKdsStatus('HoanThanh', 'HoanThanh')).toBe(false);
+    expect(canTransitionKdsStatus('DaPhucVu', 'DangCheBien')).toBe(false);
+    expect(canTransitionKdsStatus('DaPhucVu', 'HoanThanh')).toBe(false);
+    expect(canTransitionKdsStatus('DaHuy', 'DangCheBien')).toBe(false);
+    expect(canTransitionKdsStatus('DaHuy', 'HoanThanh')).toBe(false);
   });
 });

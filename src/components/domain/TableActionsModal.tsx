@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   ArrowRightLeft,
   CalendarClock,
@@ -8,10 +8,11 @@ import {
   Trash2,
   Unlink,
   UtensilsCrossed,
-  X,
 } from 'lucide-react-native';
 import type { Ban, DatabaseSnapshot } from '@/types/database';
 import {
+  canCancelTableReservation,
+  canReleaseEmptyTableSession,
   canReleaseTableWithDeleteButton,
   formatVnd,
   getTableStatusLabel,
@@ -19,13 +20,14 @@ import {
 import { getItemsBelongingToChildTable } from '@/domain/tableOperations';
 import { colors, radius, spacing, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 
 interface TableActionsModalProps {
   visible: boolean;
   table: Ban | null;
   snapshot: DatabaseSnapshot;
-  canOperateFloor?: boolean;
+  readOnly?: boolean;
   onClose: () => void;
   onOpenTable: (table: Ban) => void;
   onReserveTable: (table: Ban) => void;
@@ -33,6 +35,8 @@ interface TableActionsModalProps {
   onOpenGuestQrPreview: (tableId: string) => void;
   onTransferOrMerge: (sourceId: string, targetId: string, mode: 'transfer' | 'merge') => void;
   onDetachChild: (childId: string) => void;
+  onCancelReservation: (tableId: string) => void;
+  onReleaseEmptyTable: (tableId: string) => void;
   onDeleteRelease: (tableId: string) => void;
 }
 
@@ -40,7 +44,7 @@ export function TableActionsModal({
   visible,
   table,
   snapshot,
-  canOperateFloor = true,
+  readOnly = false,
   onClose,
   onOpenTable,
   onReserveTable,
@@ -48,6 +52,8 @@ export function TableActionsModal({
   onOpenGuestQrPreview,
   onTransferOrMerge,
   onDetachChild,
+  onCancelReservation,
+  onReleaseEmptyTable,
   onDeleteRelease,
 }: TableActionsModalProps) {
   const [subMode, setSubMode] = useState<'none' | 'transfer' | 'merge'>('none');
@@ -62,6 +68,8 @@ export function TableActionsModal({
     ? snapshot.tbl_hoa_don.find((h) => h.ma_order === activeOrder.ma_order)
     : undefined;
   const deleteCheck = canReleaseTableWithDeleteButton(snapshot, table.ma_ban);
+  const cancelReserveCheck = canCancelTableReservation(snapshot, table.ma_ban);
+  const releaseEmptyCheck = canReleaseEmptyTableSession(snapshot, table.ma_ban);
   const childItemsCount = table.ma_ban_chinh
     ? getItemsBelongingToChildTable(snapshot, table.ma_ban).length
     : 0;
@@ -82,50 +90,56 @@ export function TableActionsModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={closeAndReset}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View>
-              <Text style={typography.h2}>{table.ten_ban}</Text>
-              <Text style={typography.caption}>
-                Mã bàn: {table.ma_ban} · QR: {table.ma_qr_code} · {table.so_ghe} ghế
-              </Text>
-            </View>
-            <Pressable onPress={closeAndReset} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
-
-          <View style={styles.badgeRow}>
-            <StatusBadge
-              label={getTableStatusLabel(table.trang_thai_ban)}
-              tone={
-                table.trang_thai_ban === 'Trong'
-                  ? 'empty'
-                  : table.trang_thai_ban === 'DaDat'
-                    ? 'booked'
-                    : table.trang_thai_ban === 'DangPhucVu'
-                      ? 'serving'
-                      : 'billing'
-              }
-            />
-            {table.ma_ban_chinh ? (
-              <StatusBadge label={`Bàn phụ ghép vào ${table.ma_ban_chinh}`} tone="info" />
-            ) : null}
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={closeAndReset}
+      title={table.ten_ban}
+      subtitle={`Mã bàn: ${table.ma_ban} · QR: ${table.ma_qr_code} · ${table.so_ghe} ghế`}
+      maxHeight="86%"
+      headerExtra={
+        <View style={styles.badgeRow}>
+          <StatusBadge
+            label={getTableStatusLabel(table.trang_thai_ban)}
+            tone={
+              table.trang_thai_ban === 'Trong'
+                ? 'empty'
+                : table.trang_thai_ban === 'DaDat'
+                  ? 'booked'
+                  : table.trang_thai_ban === 'DangPhucVu'
+                    ? 'serving'
+                    : 'billing'
+            }
+          />
+          {table.ma_ban_chinh ? (
+            <StatusBadge label={`Bàn phụ ghép vào ${table.ma_ban_chinh}`} tone="info" />
+          ) : null}
+        </View>
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.actionsWrap}>
-            {!canOperateFloor ? (
-              <View style={styles.pickerBox}>
-                <Text style={typography.caption}>
-                  Vai trò hiện tại chỉ có quyền xem sơ đồ bàn (chế độ Chỉ đọc). Chuyển sang Phục
-                  vụ, Quản lý hoặc Chủ nhà hàng để mở/chuyển/ghép/xóa bàn.
-                </Text>
-              </View>
-            ) : null}
-
-            {canOperateFloor && table.trang_thai_ban === 'Trong' ? (
+            {readOnly ? (
+              <>
+                <View style={styles.pickerBox}>
+                  <Text style={typography.captionBold}>
+                    Chế độ Thu ngân Chỉ xem Sơ đồ bàn (FR-17): không mở, chuyển/ghép hoặc giải phóng bàn.
+                  </Text>
+                </View>
+                {table.trang_thai_ban === 'DangPhucVu' || table.trang_thai_ban === 'ChoThanhToan' ? (
+                  <AppButton
+                    label="Xem chi tiết món & hóa đơn (Chỉ đọc)"
+                    variant="secondary"
+                    onPress={() => {
+                      closeAndReset();
+                      onGoToOrder(table.ma_ban);
+                    }}
+                    fullWidth
+                  />
+                ) : null}
+              </>
+            ) : (
+              <>
+            {table.trang_thai_ban === 'Trong' ? (
               <>
                 <AppButton
                   label="Mở bàn đón khách ngay"
@@ -149,27 +163,37 @@ export function TableActionsModal({
               </>
             ) : null}
 
-            {canOperateFloor && table.trang_thai_ban === 'DaDat' ? (
-              <AppButton
-                label="Khách đã đến · Mở bàn phục vụ"
-                variant="success"
-                icon={<UtensilsCrossed size={16} color={colors.white} />}
-                onPress={() => {
-                  closeAndReset();
-                  onOpenTable(table);
-                }}
-                fullWidth
-              />
+            {table.trang_thai_ban === 'DaDat' ? (
+              <>
+                <AppButton
+                  label="Khách đã đến · Mở bàn phục vụ"
+                  variant="success"
+                  icon={<UtensilsCrossed size={16} color={colors.white} />}
+                  onPress={() => {
+                    closeAndReset();
+                    onOpenTable(table);
+                  }}
+                  fullWidth
+                />
+                {cancelReserveCheck.allowed ? (
+                  <AppButton
+                    label="Hủy đặt trước (trả về Bàn trống)"
+                    variant="secondary"
+                    compact
+                    onPress={() => {
+                      onCancelReservation(table.ma_ban);
+                      closeAndReset();
+                    }}
+                    fullWidth
+                  />
+                ) : null}
+              </>
             ) : null}
 
             {table.trang_thai_ban === 'DangPhucVu' ? (
               <>
                 <AppButton
-                  label={
-                    canOperateFloor
-                      ? 'Gọi món · Theo dõi & Chốt Bill'
-                      : 'Xem chi tiết đơn bàn (Chỉ đọc)'
-                  }
+                  label="Gọi món · Theo dõi & Chốt Bill"
                   icon={<UtensilsCrossed size={16} color={colors.white} />}
                   onPress={() => {
                     closeAndReset();
@@ -178,38 +202,36 @@ export function TableActionsModal({
                   fullWidth
                 />
 
-                {canOperateFloor ? (
-                  <View style={styles.inlineBtns}>
-                    <AppButton
-                      label="Chuyển bàn"
-                      variant={subMode === 'transfer' ? 'primary' : 'secondary'}
-                      compact
-                      icon={
-                        <ArrowRightLeft
-                          size={15}
-                          color={subMode === 'transfer' ? colors.white : colors.ink}
-                        />
-                      }
-                      onPress={() => setSubMode((m) => (m === 'transfer' ? 'none' : 'transfer'))}
-                      style={styles.flexBtn}
-                    />
-                    <AppButton
-                      label="Ghép thêm bàn"
-                      variant={subMode === 'merge' ? 'primary' : 'secondary'}
-                      compact
-                      icon={
-                        <Link2
-                          size={15}
-                          color={subMode === 'merge' ? colors.white : colors.ink}
-                        />
-                      }
-                      onPress={() => setSubMode((m) => (m === 'merge' ? 'none' : 'merge'))}
-                      style={styles.flexBtn}
-                    />
-                  </View>
-                ) : null}
+                <View style={styles.inlineBtns}>
+                  <AppButton
+                    label="Chuyển bàn"
+                    variant={subMode === 'transfer' ? 'primary' : 'secondary'}
+                    compact
+                    icon={
+                      <ArrowRightLeft
+                        size={15}
+                        color={subMode === 'transfer' ? colors.white : colors.ink}
+                      />
+                    }
+                    onPress={() => setSubMode((m) => (m === 'transfer' ? 'none' : 'transfer'))}
+                    style={styles.flexBtn}
+                  />
+                  <AppButton
+                    label="Ghép thêm bàn"
+                    variant={subMode === 'merge' ? 'primary' : 'secondary'}
+                    compact
+                    icon={
+                      <Link2
+                        size={15}
+                        color={subMode === 'merge' ? colors.white : colors.ink}
+                      />
+                    }
+                    onPress={() => setSubMode((m) => (m === 'merge' ? 'none' : 'merge'))}
+                    style={styles.flexBtn}
+                  />
+                </View>
 
-                {canOperateFloor && subMode !== 'none' ? (
+                {subMode !== 'none' ? (
                   <View style={styles.pickerBox}>
                     <Text style={typography.captionBold}>
                       {subMode === 'transfer'
@@ -246,7 +268,7 @@ export function TableActionsModal({
                   </View>
                 ) : null}
 
-                {canOperateFloor && table.ma_ban_chinh ? (
+                {table.ma_ban_chinh ? (
                   <AppButton
                     label={
                       childItemsCount > 0
@@ -257,6 +279,17 @@ export function TableActionsModal({
                     icon={<Unlink size={15} color={colors.ink} />}
                     onPress={() => {
                       onDetachChild(table.ma_ban);
+                      closeAndReset();
+                    }}
+                    fullWidth
+                  />
+                ) : releaseEmptyCheck.allowed ? (
+                  <AppButton
+                    label="Đóng phiên bàn trống (chưa gọi món)"
+                    variant="secondary"
+                    compact
+                    onPress={() => {
+                      onReleaseEmptyTable(table.ma_ban);
                       closeAndReset();
                     }}
                     fullWidth
@@ -289,27 +322,25 @@ export function TableActionsModal({
                   fullWidth
                 />
 
-                {canOperateFloor ? (
-                  <>
-                    <AppButton
-                      label="DELETE · Dọn sạch & Giải phóng bàn"
-                      variant={deleteCheck.allowed ? 'success' : 'danger'}
-                      icon={<Trash2 size={16} color={colors.white} />}
-                      onPress={() => {
-                        onDeleteRelease(table.ma_ban);
-                        closeAndReset();
-                      }}
-                      fullWidth
-                    />
-                    {!deleteCheck.allowed ? (
-                      <Text style={[typography.caption, { color: colors.stServingInk }]}>
-                        {deleteCheck.reason}
-                      </Text>
-                    ) : null}
-                  </>
+                <AppButton
+                  label="DELETE · Dọn sạch & Giải phóng bàn"
+                  variant={deleteCheck.allowed ? 'success' : 'danger'}
+                  icon={<Trash2 size={16} color={colors.white} />}
+                  onPress={() => {
+                    onDeleteRelease(table.ma_ban);
+                    closeAndReset();
+                  }}
+                  fullWidth
+                />
+                {!deleteCheck.allowed ? (
+                  <Text style={[typography.caption, { color: colors.stServingInk }]}>
+                    {deleteCheck.reason}
+                  </Text>
                 ) : null}
               </>
             ) : null}
+              </>
+            )}
 
             <AppButton
               label="Mở thử Cổng Khách hàng Mobile QR bàn này"
@@ -323,32 +354,11 @@ export function TableActionsModal({
               fullWidth
             />
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '86%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   badgeRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

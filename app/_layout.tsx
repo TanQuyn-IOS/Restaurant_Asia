@@ -4,15 +4,6 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
-import {
-  BeVietnamPro_400Regular,
-  BeVietnamPro_500Medium,
-  BeVietnamPro_700Bold,
-} from '@expo-google-fonts/be-vietnam-pro';
-import {
-  SourceSerif4_400Regular,
-  SourceSerif4_700Bold,
-} from '@expo-google-fonts/source-serif-4';
 import NetInfo from '@react-native-community/netinfo';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '@/theme/tokens';
@@ -25,11 +16,11 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    SourceSerif4_400Regular,
-    SourceSerif4_700Bold,
-    BeVietnamPro_400Regular,
-    BeVietnamPro_500Medium,
-    BeVietnamPro_700Bold,
+    SourceSerif4_400Regular: require('@expo-google-fonts/source-serif-4/SourceSerif4_400Regular.ttf'),
+    SourceSerif4_700Bold: require('@expo-google-fonts/source-serif-4/SourceSerif4_700Bold.ttf'),
+    BeVietnamPro_400Regular: require('@expo-google-fonts/be-vietnam-pro/BeVietnamPro_400Regular.ttf'),
+    BeVietnamPro_500Medium: require('@expo-google-fonts/be-vietnam-pro/BeVietnamPro_500Medium.ttf'),
+    BeVietnamPro_700Bold: require('@expo-google-fonts/be-vietnam-pro/BeVietnamPro_700Bold.ttf'),
   });
 
   const bootstrapApp = useMobileStore((s) => s.bootstrapApp);

@@ -1,5 +1,5 @@
 import type { ChiTietDonGoi, DatabaseSnapshot, DonGoiMon } from '@/types/database';
-import { cloneSnapshot, toSqlTimestamp } from './businessRules';
+import { cloneSnapshot, generateCompactId, toSqlTimestamp } from './businessRules';
 import {
   attachTableOriginTag,
   parseTableOriginNote,
@@ -34,21 +34,6 @@ export type TransferOrMergeOutcome =
       ok: false;
       reason: string;
     };
-
-function generateCompactId(prefix: string, existingIds: Set<string>, maxLen: number): string {
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const tail = Date.now().toString(36).slice(-5).toUpperCase();
-    const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-    const candidate = `${prefix}${tail}${rand}`.slice(0, maxLen);
-    if (!existingIds.has(candidate)) {
-      existingIds.add(candidate);
-      return candidate;
-    }
-  }
-  const fallback = `${prefix}${Date.now().toString(36).toUpperCase()}`.slice(0, maxLen);
-  existingIds.add(fallback);
-  return fallback;
-}
 
 export function getItemsBelongingToChildTable(
   snapshot: DatabaseSnapshot,

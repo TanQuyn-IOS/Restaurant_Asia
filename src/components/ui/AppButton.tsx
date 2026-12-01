@@ -26,6 +26,7 @@ interface AppButtonProps {
   loading?: boolean;
   compact?: boolean;
   fullWidth?: boolean;
+  numberOfLines?: number;
   icon?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
@@ -66,6 +67,7 @@ export function AppButton({
   loading = false,
   compact = false,
   fullWidth = false,
+  numberOfLines = 2,
   icon,
   style,
   accessibilityLabel,
@@ -96,12 +98,15 @@ export function AppButton({
         <View style={styles.content}>
           {icon ? <View style={styles.iconWrap}>{icon}</View> : null}
           <Text
-            numberOfLines={1}
+            numberOfLines={numberOfLines}
+            adjustsFontSizeToFit={numberOfLines === 1}
+            minimumFontScale={0.85}
             style={[
               styles.label,
               {
                 color: VARIANT_TEXT[variant],
                 fontSize: compact ? typeScale.xs : typeScale.sm,
+                lineHeight: compact ? 16 : 19,
               },
             ]}
           >
@@ -142,6 +147,8 @@ const styles = StyleSheet.create({
     marginRight: spacing[2],
   },
   label: {
+    flexShrink: 1,
     fontFamily: fonts.bodyBold,
+    textAlign: 'center',
   },
 });

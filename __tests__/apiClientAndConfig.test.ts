@@ -4,14 +4,24 @@ import { describe, expect, it, vi } from 'vitest';
 import { normalizeServerUrl } from '@/services/config';
 import { apiClient } from '@/services/apiClient';
 
-describe('package.json — Expo Metro required direct dependencies', () => {
-  it('declares expo-asset directly and pins Expo SDK 58 to match Expo Go', () => {
+describe('package.json & app.json — Expo Metro required config', () => {
+  it('declares expo-asset directly, pins Expo SDK 58, uses React 19 compatible lucide icons, and disables Android audio permission', () => {
     const pkgPath = path.resolve(__dirname, '../package.json');
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
       dependencies?: Record<string, string>;
     };
     expect(pkg.dependencies?.['expo-asset']).toBeTruthy();
     expect(pkg.dependencies?.expo).toMatch(/^\~?58\./);
+    expect(pkg.dependencies?.['lucide-react-native']).toMatch(/^\^?1\./);
+
+    const appJsonPath = path.resolve(__dirname, '../app.json');
+    const appCfg = JSON.parse(readFileSync(appJsonPath, 'utf8')) as {
+      expo?: { plugins?: unknown[] };
+    };
+    const cameraPlugin = appCfg.expo?.plugins?.find(
+      (p) => Array.isArray(p) && p[0] === 'expo-camera',
+    ) as [string, { recordAudioAndroid?: boolean }] | undefined;
+    expect(cameraPlugin?.[1]?.recordAudioAndroid).toBe(false);
   });
 });
 

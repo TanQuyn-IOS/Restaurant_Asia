@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,10 +7,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { CalendarOff, X } from 'lucide-react-native';
+import { CalendarOff } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
+import { getLocalIsoDate } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface CreateLeaveModalProps {
   visible: boolean;
@@ -39,7 +40,7 @@ export function CreateLeaveModal({
   const [staffId, setStaffId] = useState('');
   const [shiftId, setShiftId] = useState('');
   const [coverStaffId, setCoverStaffId] = useState<string>('');
-  const [leaveDate, setLeaveDate] = useState(new Date().toISOString().slice(0, 10));
+  const [leaveDate, setLeaveDate] = useState(() => getLocalIsoDate());
   const [reason, setReason] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -51,7 +52,7 @@ export function CreateLeaveModal({
     const firstCover =
       snapshot.tbl_nhan_vien.find((nv) => nv.ma_nhan_vien !== initialStaff)?.ma_nhan_vien ?? '';
     setCoverStaffId(firstCover);
-    setLeaveDate(new Date().toISOString().slice(0, 10));
+    setLeaveDate(getLocalIsoDate());
     setReason('');
     setErrorMsg(null);
   }, [visible, defaultStaffId, snapshot.tbl_nhan_vien, snapshot.tbl_ca_lam_viec]);
@@ -73,20 +74,21 @@ export function CreateLeaveModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Tạo đơn xin nghỉ phép</Text>
-              <Text style={typography.caption}>
-                Hệ thống tự động xếp vào nhóm Đã / Đang / Sắp nghỉ theo ngày
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title="Tạo đơn xin nghỉ phép"
+      subtitle="Hệ thống tự động xếp vào nhóm Đã / Đang / Sắp nghỉ theo ngày"
+      footer={
+        <AppButton
+          label="Gửi đơn xin nghỉ phép"
+          variant="gold"
+          icon={<CalendarOff size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             {canChooseAnyStaff ? (
@@ -193,45 +195,11 @@ export function CreateLeaveModal({
               </View>
             ) : null}
           </ScrollView>
-
-          <AppButton
-            label="Gửi đơn xin nghỉ phép"
-            variant="gold"
-            icon={<CalendarOff size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[4],
     paddingBottom: spacing[2],

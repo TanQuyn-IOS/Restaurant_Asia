@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Crown, Users, X } from 'lucide-react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Crown, Users } from 'lucide-react-native';
 import type { Ban, CustomerGroupType, KhachHang, PhieuDatBan } from '@/types/database';
 import { formatVnd, getCustomerGroupLabel } from '@/domain/businessRules';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface OpenTableModalProps {
   visible: boolean;
@@ -19,7 +20,7 @@ interface OpenTableModalProps {
     ma_khach_hang?: string | null;
     ma_phieu_dat?: string | null;
     ghep_ban_phu_ids?: string[];
-  }) => void;
+  }) => boolean;
 }
 
 const GROUPS: { id: CustomerGroupType; desc: string }[] = [
@@ -62,31 +63,33 @@ export function OpenTableModal({
   };
 
   const handleConfirm = () => {
-    onConfirm({
+    const ok = onConfirm({
       ma_ban: table.ma_ban,
       loai_khach: group,
       ma_khach_hang: reservation?.ma_khach_hang ?? null,
       ma_phieu_dat: reservation?.ma_phieu_dat ?? null,
       ghep_ban_phu_ids: selectedMergeIds,
     });
-    onClose();
+    if (ok) {
+      onClose();
+    }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View>
-              <Text style={typography.h2}>Mở {table.ten_ban}</Text>
-              <Text style={typography.caption}>
-                Chọn đúng 1 trong 4 nhóm khách hàng (FR-03)
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title={`Mở ${table.ten_ban}`}
+      subtitle="Chọn đúng 1 trong 4 nhóm khách hàng (FR-03)"
+      maxHeight="85%"
+      footer={
+        <AppButton
+          label={`Xác nhận mở ${table.ten_ban}`}
+          onPress={handleConfirm}
+          fullWidth
+        />
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.content}>
             {reservation ? (
@@ -157,38 +160,11 @@ export function OpenTableModal({
               </View>
             ) : null}
           </ScrollView>
-
-          <AppButton
-            label={`Xác nhận mở ${table.ten_ban}`}
-            onPress={handleConfirm}
-            fullWidth
-          />
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '85%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[4],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   content: {
     gap: spacing[3],
   },

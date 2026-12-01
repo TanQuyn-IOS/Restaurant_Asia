@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,7 +7,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { UserPlus, X } from 'lucide-react-native';
+import { UserPlus } from 'lucide-react-native';
 import type { DatabaseSnapshot, RoleCode } from '@/types/database';
 import {
   ROLE_DEFAULT_SHIFT_SALARY,
@@ -18,6 +17,7 @@ import {
 import { getRoleLabel } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface CreateStaffAccountModalProps {
   visible: boolean;
@@ -105,20 +105,23 @@ export function CreateStaffAccountModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Cấp mới tài khoản nhân viên</Text>
-              <Text style={typography.caption}>
-                Gọi POST /api/v1/staff tạo hồ sơ nhân sự và tài khoản đăng nhập ngay lập tức
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title="Cấp mới tài khoản nhân viên"
+      subtitle="Gọi POST /api/v1/staff tạo hồ sơ nhân sự và tài khoản đăng nhập ngay lập tức"
+      maxHeight="92%"
+      footer={
+        <AppButton
+          label={submitting ? 'Đang tạo tài khoản...' : 'Tạo hồ sơ & Cấp tài khoản'}
+          variant="primary"
+          loading={submitting}
+          icon={<UserPlus size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <View style={styles.section}>
@@ -268,46 +271,11 @@ export function CreateStaffAccountModal({
               </View>
             ) : null}
           </ScrollView>
-
-          <AppButton
-            label={submitting ? 'Đang tạo tài khoản...' : 'Tạo hồ sơ & Cấp tài khoản'}
-            variant="primary"
-            loading={submitting}
-            icon={<UserPlus size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '92%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[3],
     paddingBottom: spacing[2],

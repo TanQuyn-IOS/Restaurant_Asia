@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -53,6 +53,10 @@ export default function StaffLoginScreen() {
   const [serverDraft, setServerDraft] = useState(apiBaseUrl);
   const [serverStatus, setServerStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingServer, setTestingServer] = useState(false);
+
+  useEffect(() => {
+    setServerDraft(apiBaseUrl);
+  }, [apiBaseUrl]);
 
   const handleLogin = async () => {
     setErrorMsg(null);

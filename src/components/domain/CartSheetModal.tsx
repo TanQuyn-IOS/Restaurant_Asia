@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,11 +7,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Flame, Minus, Plus, Send, Trash2, X } from 'lucide-react-native';
+import { Flame, Minus, Plus, Send, Trash2 } from 'lucide-react-native';
 import type { MonAn } from '@/types/database';
 import { formatVnd } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 export interface CartDraftItem {
   dish: MonAn;
@@ -50,23 +50,42 @@ export function CartSheetModal({
   const totalUnits = items.reduce((sum, i) => sum + i.so_luong, 0);
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View>
-              <Text style={typography.h2}>{title}</Text>
-              <Text style={typography.caption}>{totalUnits} phần ăn chờ đẩy xuống Bếp KDS</Text>
-            </View>
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Đóng giỏ hàng"
-            >
-              <X size={22} color={colors.ink} />
-            </Pressable>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title={title}
+      subtitle={`${totalUnits} phần ăn chờ đẩy xuống Bếp KDS`}
+      maxHeight="88%"
+      flushBody
+      closeAccessibilityLabel="Đóng giỏ hàng"
+      footer={
+        <>
+          <View style={styles.totalRow}>
+            <Text style={typography.smallMedium}>Tạm tính lượt gọi này</Text>
+            <Text style={[typography.metric, { color: colors.primary }]}>
+              {formatVnd(totalAmount)}
+            </Text>
           </View>
+
+          <View style={styles.footerBtns}>
+            <AppButton
+              label="Xóa giỏ"
+              variant="secondary"
+              icon={<Trash2 size={15} color={colors.inkSoft} />}
+              onPress={onClearCart}
+            />
+            <AppButton
+              label="Gửi xuống Bếp KDS"
+              variant="primary"
+              icon={<Send size={15} color={colors.white} />}
+              onPress={onSubmitOrder}
+              disabled={items.length === 0}
+              style={styles.submitBtn}
+            />
+          </View>
+        </>
+      }
+    >
 
           <ScrollView
             style={styles.list}
@@ -138,60 +157,11 @@ export function CartSheetModal({
               </View>
             ))}
           </ScrollView>
-
-          <View style={styles.footer}>
-            <View style={styles.totalRow}>
-              <Text style={typography.smallMedium}>Tạm tính lượt gọi này</Text>
-              <Text style={[typography.metric, { color: colors.primary }]}>
-                {formatVnd(totalAmount)}
-              </Text>
-            </View>
-
-            <View style={styles.footerBtns}>
-              <AppButton
-                label="Xóa giỏ"
-                variant="secondary"
-                icon={<Trash2 size={15} color={colors.inkSoft} />}
-                onPress={onClearCart}
-              />
-              <AppButton
-                label="Gửi xuống Bếp KDS"
-                variant="primary"
-                icon={<Send size={15} color={colors.white} />}
-                onPress={onSubmitOrder}
-                disabled={items.length === 0}
-                style={styles.submitBtn}
-              />
-            </View>
-          </View>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '88%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    paddingTop: spacing[4],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing[5],
-    paddingBottom: spacing[3],
-    borderBottomWidth: 1,
-    borderBottomColor: colors.line,
-  },
   list: {
     flexGrow: 0,
   },
@@ -275,14 +245,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bodyRegular,
     fontSize: typeScale.xs,
     color: colors.ink,
-  },
-  footer: {
-    backgroundColor: colors.paper,
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
-    padding: spacing[4],
-    paddingBottom: spacing[6],
-    gap: spacing[3],
   },
   totalRow: {
     flexDirection: 'row',

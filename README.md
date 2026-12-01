@@ -61,7 +61,7 @@ Sao chép `.env.example` thành `.env` (hoặc chỉnh trực tiếp trong màn 
 # Kiểm tra TypeScript strict (0 lỗi)
 npm run typecheck
 
-# Chạy toàn bộ 41 Unit & Integration Tests (Vitest)
+# Chạy toàn bộ 54 Unit & Integration Tests (Vitest)
 npm test
 
 # Kiểm tra độ phủ kiểm thử (yêu cầu >= 80%; hiện đạt > 94% tầng domain & > 99% services)
@@ -84,6 +84,41 @@ eas build -p android --profile preview
 ```
 
 Sau khi EAS Build hoàn tất, mở liên kết QR/URL do EAS cung cấp để tải và cài trực tiếp file `.apk` lên điện thoại Android.
+
+---
+
+## Quy trình Git làm việc nhóm (Nhánh `mobile`)
+
+- **Phân tách nhánh chuẩn**:
+  - `main`: Giữ riêng cho **Web & Backend** đang chạy trên Render (không ghép code Mobile vào `main` để tránh xung đột `package.json`, `tsconfig.json`, `README.md`).
+  - `mobile`: Nhánh chuẩn chung của nhóm **Mobile App**. Mọi tính năng mới đều tách nhánh cá nhân từ `mobile` (ví dụ `mobile_hao`, `mobile_thien`, `mobile_thang`) và gộp về `mobile` qua **Pull Request** trên GitHub.
+- **Quy trình hằng ngày (3 bước)**:
+  1. **Kéo bản mới nhất từ `mobile` và làm việc trên nhánh riêng**:
+     ```powershell
+     # Lần đầu tạo nhánh cá nhân:
+     git checkout mobile
+     git pull origin mobile
+     git checkout -b mobile_tenban
+
+     # Những lần tiếp theo (khi nhánh cá nhân đã tồn tại):
+     git fetch origin
+     git checkout mobile_tenban
+     git merge origin/mobile
+     ```
+  2. **Kiểm tra lỗi trước khi commit & push** (chạy tại thư mục chứa `package.json`):
+     ```powershell
+     npm run typecheck
+     npm test
+     git add .
+     git commit -m "mo ta ngan gon phan vua sua"
+     git push -u origin mobile_tenban
+     ```
+  3. **Tạo Pull Request trên GitHub**:
+     - Chọn **base: `mobile`** ← **compare: `mobile_tenban`** (tuyệt đối không trỏ base về `main`).
+     - Rà soát phần thay đổi/trùng dòng trên GitHub trước khi bấm **Merge**.
+- **Tránh xung đột code**:
+  - Chia rõ từng người phụ trách màn hình riêng trong `app/`.
+  - Các tệp dùng chung dễ đụng nhất gồm `src/store/useMobileStore.ts`, `package.json`, `package-lock.json`, `src/domain/businessRules.ts`, `src/types/database.ts`, `app/(staff)/_layout.tsx`, `README.md` và `CHANGELOG.md` — ai sửa các tệp này nên tạo PR ghép sớm về `mobile` để cả nhóm `pull`/`merge` kịp thời.
 
 ---
 

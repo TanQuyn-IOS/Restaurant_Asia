@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -39,8 +39,14 @@ export default function KitchenKdsScreen() {
   const [activeTab, setActiveTab] = useState<KdsTab>('queue');
   const [dishSearch, setDishSearch] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const tickets = useMemo(() => getKdsSortedQueue(snapshot), [snapshot]);
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const tickets = useMemo(() => getKdsSortedQueue(snapshot, nowMs), [snapshot, nowMs]);
 
   const waitingCount = tickets.filter((t) => t.item.trang_thai_mon === 'ChoCheBien').length;
   const cookingCount = tickets.filter((t) => t.item.trang_thai_mon === 'DangCheBien').length;
@@ -229,7 +235,7 @@ export default function KitchenKdsScreen() {
                     />
                   ) : (
                     <AppButton
-                      label="HOÀN THÀNH · Bắn chuông TING & Nạp Bill"
+                      label="HOÀN THÀNH · Báo TING & Nạp Bill"
                       variant="success"
                       icon={<Bell size={17} color={colors.white} />}
                       onPress={() => advanceKdsDishStatus(item.ma_chi_tiet_order, 'HoanThanh')}

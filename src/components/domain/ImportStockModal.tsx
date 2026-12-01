@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,12 +7,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { PackagePlus, X } from 'lucide-react-native';
+import { PackagePlus } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
 import { validateImportOrderInput, type ImportOrderInput } from '@/domain/ownerFinance';
-import { formatVnd } from '@/domain/businessRules';
+import { formatVnd, getLocalIsoDate } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface ImportStockModalProps {
   visible: boolean;
@@ -24,8 +24,7 @@ interface ImportStockModalProps {
 }
 
 function defaultExpiryDate(): string {
-  const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
-  return d.toISOString().slice(0, 10);
+  return getLocalIsoDate(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000));
 }
 
 export function ImportStockModal({
@@ -112,20 +111,21 @@ export function ImportStockModal({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Lập phiếu nhập kho nguyên liệu</Text>
-              <Text style={typography.caption}>
-                Cộng tồn tự động, tính giá bình quân & ghi ChiNhapHang vào Sổ quỹ Chủ
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title="Lập phiếu nhập kho nguyên liệu"
+      subtitle="Cộng tồn tự động, tính giá bình quân & ghi ChiNhapHang vào Sổ quỹ Chủ"
+      footer={
+        <AppButton
+          label="Duyệt phiếu nhập & Ghi Sổ quỹ"
+          variant="primary"
+          icon={<PackagePlus size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <View style={styles.section}>
@@ -284,45 +284,11 @@ export function ImportStockModal({
               </View>
             ) : null}
           </ScrollView>
-
-          <AppButton
-            label="Duyệt phiếu nhập & Ghi Sổ quỹ"
-            variant="primary"
-            icon={<PackagePlus size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[3],
     paddingBottom: spacing[2],

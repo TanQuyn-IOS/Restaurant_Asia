@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -32,6 +32,10 @@ export default function StaffProfileScreen() {
 
   const [serverDraft, setServerDraft] = useState(apiBaseUrl);
   const [savingUrl, setSavingUrl] = useState(false);
+
+  useEffect(() => {
+    setServerDraft(apiBaseUrl);
+  }, [apiBaseUrl]);
   const [urlFeedback, setUrlFeedback] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [testingOwnerGuard, setTestingOwnerGuard] = useState(false);
@@ -146,7 +150,7 @@ export default function StaffProfileScreen() {
             label={
               testingOwnerGuard
                 ? 'Đang kiểm tra API...'
-                : 'Thử gọi API Sổ quỹ Chủ (Kỳ vọng HTTP 403)'
+                : 'Kiểm thử API Sổ quỹ Chủ (HTTP 403)'
             }
             variant="secondary"
             compact
@@ -181,7 +185,14 @@ export default function StaffProfileScreen() {
 
         <Text style={typography.caption}>
           Engine: {backendEngineLabel}
-          {lastSyncedAt ? ` · Đồng bộ gần nhất: ${lastSyncedAt.slice(11, 19)} UTC` : ''}
+          {lastSyncedAt
+            ? ` · Đồng bộ gần nhất: ${(() => {
+                const synced = new Date(lastSyncedAt);
+                return Number.isNaN(synced.getTime())
+                  ? lastSyncedAt.slice(11, 19)
+                  : synced.toLocaleTimeString('vi-VN', { hour12: false });
+              })()}`
+            : ''}
         </Text>
 
         <TextInput

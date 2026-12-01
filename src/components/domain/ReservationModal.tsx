@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,11 +7,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { CalendarClock, X } from 'lucide-react-native';
+import { CalendarClock } from 'lucide-react-native';
 import type { Ban, CustomerGroupType } from '@/types/database';
 import { getCustomerGroupLabel, normalizeSqlDateTimeInput } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface ReservationModalProps {
   visible: boolean;
@@ -29,7 +29,7 @@ interface ReservationModalProps {
     ghi_chu_tiec: string;
     ten_cong_ty?: string;
     ma_so_thue?: string;
-  }) => boolean | void;
+  }) => boolean;
 }
 
 const BOOKING_GROUPS: CustomerGroupType[] = ['Thuong', 'VIP', 'Doan'];
@@ -52,18 +52,18 @@ export function ReservationModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !table) return;
     setHoTen('');
     setPhone('');
     setGroup('Thuong');
-    setSoNguoi(String(table?.so_ghe || 4));
+    setSoNguoi(String(table.so_ghe || 4));
     setArrivalTime('19:00');
     setDeposit('0');
     setNote('');
     setCompany('');
     setTaxCode('');
     setError(null);
-  }, [visible, table?.ma_ban, table?.so_ghe]);
+  }, [visible, table]);
 
   if (!table) return null;
 
@@ -90,27 +90,30 @@ export function ReservationModal({
       ten_cong_ty: group === 'Doan' ? company.trim() : undefined,
       ma_so_thue: group === 'Doan' ? taxCode.trim() : undefined,
     });
-    if (ok === false) {
+    if (!ok) {
+      setError('Không thể tạo phiếu đặt bàn cho bàn này.');
       return;
     }
     onClose();
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View>
-              <Text style={typography.h2}>Đặt trước {table.ten_ban}</Text>
-              <Text style={typography.caption}>
-                Chuyển bàn sang màu Vàng (Đã đặt) và ghi nhận tiền đặt cọc
-              </Text>
-            </View>
-            <Pressable onPress={onClose} hitSlop={10}>
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title={`Đặt trước ${table.ten_ban}`}
+      subtitle="Chuyển bàn sang màu Vàng (Đã đặt) và ghi nhận tiền đặt cọc"
+      maxHeight="88%"
+      footer={
+        <AppButton
+          label="Lưu phiếu đặt bàn"
+          variant="gold"
+          icon={<CalendarClock size={16} color={colors.white} />}
+          onPress={handleSubmit}
+          fullWidth
+        />
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <View style={styles.chipRow}>
@@ -202,40 +205,11 @@ export function ReservationModal({
               <Text style={[typography.caption, { color: colors.stServingInk }]}>{error}</Text>
             ) : null}
           </ScrollView>
-
-          <AppButton
-            label="Lưu phiếu đặt bàn"
-            variant="gold"
-            icon={<CalendarClock size={16} color={colors.white} />}
-            onPress={handleSubmit}
-            fullWidth
-          />
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '88%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   form: {
     gap: spacing[3],
   },

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Banknote, CheckCircle2, CreditCard, QrCode, X } from 'lucide-react-native';
+import { Banknote, CheckCircle2, CreditCard, QrCode } from 'lucide-react-native';
 import type { PaymentMethodType } from '@/types/database';
 import {
   calculateCashChange,
@@ -20,6 +19,7 @@ import {
 import { formatVnd } from '@/domain/businessRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 
 interface PaymentSheetProps {
   visible: boolean;
@@ -101,25 +101,22 @@ export function PaymentSheet({ visible, item, onClose, onConfirm }: PaymentSheet
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={typography.h2}>Thu tiền {item.tableName}</Text>
-              <Text style={typography.caption}>
-                {item.invoice.ma_hoa_don} · Ghi nhận ThuHoaDon vào Sổ quỹ Chủ
-              </Text>
-            </View>
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="Đóng hộp thoại thanh toán"
-            >
-              <X size={22} color={colors.ink} />
-            </Pressable>
-          </View>
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      title={`Thu tiền ${item.tableName}`}
+      subtitle={`${item.invoice.ma_hoa_don} · Ghi nhận ThuHoaDon vào Sổ quỹ Chủ`}
+      closeAccessibilityLabel="Đóng hộp thoại thanh toán"
+      footer={
+        <AppButton
+          label="Hoàn tất thu tiền & Ghi Sổ quỹ"
+          variant="success"
+          icon={<CheckCircle2 size={16} color={colors.white} />}
+          onPress={handleConfirm}
+          fullWidth
+        />
+      }
+    >
 
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             {/* Tổng phải thu */}
@@ -290,45 +287,11 @@ export function PaymentSheet({ visible, item, onClose, onConfirm }: PaymentSheet
               </View>
             ) : null}
           </ScrollView>
-
-          <AppButton
-            label="Hoàn tất thu tiền & Ghi Sổ quỹ"
-            variant="success"
-            icon={<CheckCircle2 size={16} color={colors.white} />}
-            onPress={handleConfirm}
-            fullWidth
-          />
-        </View>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    backgroundColor: colors.canvas,
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
-    padding: spacing[5],
-    paddingBottom: spacing[8],
-    gap: spacing[3],
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing[2],
-  },
-  headerLeft: {
-    flex: 1,
-    gap: 2,
-  },
   body: {
     gap: spacing[4],
     paddingBottom: spacing[2],
@@ -435,6 +398,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing[2],
+  },
+  headerLeft: {
+    flex: 1,
+    gap: 2,
   },
   vatFields: {
     gap: spacing[2],
