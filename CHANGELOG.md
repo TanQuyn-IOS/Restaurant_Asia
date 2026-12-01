@@ -1,5 +1,14 @@
 # CHANGELOG — Hệ Thống Quản Lý Nhà Hàng Châu Á (AC-RMS)
 
+## [2.5.0] - 2026-12-01
+### Added
+- **Tách 14 REST API nghiệp vụ chi tiết trên Backend (`server/restOperations.ts`, `server/index.ts`):**
+  - Sảnh & Đặt bàn: `POST/PATCH/DELETE /api/v1/areas(/:maKhuVuc)`, `POST/PATCH/DELETE /api/v1/tables(/:maBan)`, `POST /api/v1/reservations/:maPhieuDat/cancel` (hỗ trợ hoàn tiền cọc vào sổ quỹ).
+  - Nhân sự & Bảng lương: `POST/PATCH /api/v1/hr/staff(/:maNhanVien)`, `POST /api/v1/hr/shift-definitions`, `POST /api/v1/hr/payroll/settle` (tự động chốt `tbl_bang_luong` và hạch toán `ChiLuong`).
+  - Độc quyền Chủ nhà hàng (chặn 403 đối với phi-Owner): `POST /api/v1/owner/cashflow`, `POST /api/v1/owner/suppliers/:maNhaCungCap/pay-debt`, `POST /api/v1/owner/inventory/adjust`, `PATCH /api/v1/accounts/:maTaiKhoan` (đổi vai trò, khóa/mở khóa, đặt lại mật khẩu; chặn nâng quyền `Owner` và chặn tự khóa/tự hạ quyền).
+  - Mọi endpoint đều kiểm tra RBAC phía server, ghi MySQL/TiDB và phát realtime `acrms:state_updated` đã lọc dữ liệu nhạy cảm theo từng vai trò socket.
+  - Bổ sung 7 bộ kiểm thử trong `server/restOperations.test.ts` (nâng tổng Web lên 105 tests xanh).
+
 ## [2.4.0] - 2026-11-30
 ### Added
 - **Chủ nhà hàng thêm hồ sơ nhân viên & tài khoản đăng nhập mới (MOD-07 / MOD-10):**
