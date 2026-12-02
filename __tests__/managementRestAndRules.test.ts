@@ -9,6 +9,7 @@ import {
   applyAddTable,
   applyAdjustInventoryStock,
   applyCancelReservation,
+  applyCreateSupplier,
   applyDeleteArea,
   applyDeleteTable,
   applyPaySupplierDebt,
@@ -21,12 +22,15 @@ import {
   calculateMobilePayrollSummary,
   canManageSpaceRole,
   canSettlePayrollRole,
+  formatDisplayDateVi,
+  formatShiftTimeDisplay,
   getAvailablePayrollMonths,
   getStaffPositionLabel,
   getStaffStatusLabel,
   getTableTypeLabel,
   normalizeSqlTime,
   parseShiftHours,
+  shortShiftName,
   validateUpdateAccountInput,
 } from '@/domain/managementRules';
 import { apiClient, isRestRouteUnavailableError } from '@/services/apiClient';
@@ -1103,5 +1107,99 @@ describe('Mobile REST API Client & Store Fallback Integration', () => {
     expect(afterSocket.tbl_so_quy_dong_tien).toHaveLength(baoTriSnap.tbl_so_quy_dong_tien.length);
     expect(afterSocket.tbl_nha_cung_cap).toHaveLength(baoTriSnap.tbl_nha_cung_cap.length);
     expect(afterSocket.tbl_nguyen_lieu[0].don_gia_nhap_bq).toBe(450_000);
+  });
+
+  it('deduplicates shift time labels and formats SQL/ISO shift dates cleanly', () => {
+    expect(shortShiftName('Ca Sáng (06:00 - 14:00)')).toBe('Ca Sáng');
+    expect(shortShiftName('Ca Tối Cao Điểm (17:00 – 22:30)')).toBe('Ca Tối Cao Điểm');
+    expect(shortShiftName('Ca Gãy (Cuối tuần)')).toBe('Ca Gãy (Cuối tuần)');
+
+    expect(
+      formatShiftTimeDisplay({
+        ten_ca: 'Ca Sáng (06:00 - 14:00)',
+        gio_bat_dau: '06:00:00',
+        gio_ket_thuc: '14:00:00',
+      }),
+    ).toBe('Ca Sáng (06:00–14:00)');
+
+    expect(
+      formatShiftTimeDisplay({
+        ten_ca: 'Ca Gãy',
+        gio_bat_dau: '10:00:00',
+        gio_ket_thuc: '14:00:00',
+      }),
+    ).toBe('Ca Gãy (10:00–14:00)');
+
+    expect(formatDisplayDateVi('2026-11-24T00:00:00.000Z')).toBe('24/11/2026');
+    expect(formatDisplayDateVi('2026-11-24')).toBe('24/11/2026');
+    expect(formatDisplayDateVi('')).toBe('—');
+    expect(formatDisplayDateVi(null)).toBe('—');
+  });
+
+  it('creates suppliers via domain rules, apiClient, and store with RBAC & duplicate checks', async () => {
+    const snap = createFixtureSnapshot();
+    const initialCount = snap.tbl_nha_cung_cap.length;
+
+    // Non-Owner blocked
+    expect(
+      applyCreateSupplier(snap, 'Manager', {
+        ten_nha_cung_cap: 'Hải Sản Lý Sơn',
+        nguoi_lien_he: 'Anh Nam',
+        so_dien_thoai: '0905123456',
+      }).ok,
+    ).toBe(false);
+
+    // Valid supplier creation
+    const created = applyCreateSupplier(snap, 'Owner', {
+      ten_nha_cung_cap: 'Hải Sản Lý Sơn',
+      nguoi_lien_he: 'Anh Nam',
+      so_dien_thoai: '0905-123-456',
+      dia_chi: 'Quảng Ngãi',
+      so_tai_khoan: 'VCB - 9988776655',
+      cong_no_hien_tai: 500_000,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.resultData?.ma_nha_cung_cap).toBe(`NCC-${String(initialCount + 1).padStart(2, '0')}`);
+    expect(created.resultData?.so_dien_thoai).toBe('0905123456');
+    expect(created.nextSnapshot.tbl_nha_cung_cap).toHaveLength(initialCount + 1);
+
+    // Duplicate phone blocked
+    const dup = applyCreateSupplier(created.nextSnapshot, 'Owner', {
+      ten_nha_cung_cap: 'Hải Sản Khác',
+      nguoi_lien_he: 'Chị Hoa',
+      so_dien_thoai: '0905123456',
+    });
+    expect(dup.ok).toBe(false);
+
+    // API client sends POST /api/v1/owner/suppliers
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: {
+            snapshot: created.nextSnapshot,
+            actionType: 'CREATE_SUPPLIER',
+            message: created.message,
+            resultData: created.resultData,
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const apiRes = await apiClient.createSupplier(
+      'https://api.example.com',
+      'tok-owner',
+      {
+        ten_nha_cung_cap: 'Hải Sản Lý Sơn',
+        nguoi_lien_he: 'Anh Nam',
+        so_dien_thoai: '0905123456',
+      },
+      { fetchImpl: mockFetch },
+    );
+    expect(apiRes.ok).toBe(true);
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://api.example.com/api/v1/owner/suppliers',
+      expect.objectContaining({ method: 'POST' }),
+    );
   });
 });

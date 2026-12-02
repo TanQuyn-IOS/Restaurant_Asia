@@ -21,6 +21,7 @@ interface ImportStockModalProps {
   snapshot: DatabaseSnapshot;
   preselectedIngredientId?: string | null;
   onClose: () => void;
+  onOpenAddSupplier?: () => void;
   onConfirm: (payload: ImportOrderInput) => { ok: boolean; message: string };
 }
 
@@ -34,6 +35,7 @@ export function ImportStockModal({
   snapshot,
   preselectedIngredientId,
   onClose,
+  onOpenAddSupplier,
   onConfirm,
 }: ImportStockModalProps) {
   const [ingredientId, setIngredientId] = useState('');
@@ -199,6 +201,20 @@ export function ImportStockModal({
       >
         <FilterSelectPanel summaryPrefix="Nguyên liệu nhập kho *" groups={ingredientGroup} />
         <FilterSelectPanel summaryPrefix="Nhà cung cấp *" groups={supplierGroup} />
+        {onOpenAddSupplier ? (
+          <Pressable
+            onPress={() => {
+              onClose();
+              onOpenAddSupplier();
+            }}
+            style={styles.addSupplierLink}
+            accessibilityRole="button"
+          >
+            <Text style={[typography.captionBold, { color: colors.primary }]}>
+              + Thêm nhà cung cấp mới
+            </Text>
+          </Pressable>
+        ) : null}
 
         <View style={styles.row}>
           <View style={styles.half}>
@@ -396,5 +412,10 @@ const styles = StyleSheet.create({
     borderColor: colors.stServing,
     borderRadius: radius.md,
     padding: spacing[3],
+  },
+  addSupplierLink: {
+    alignSelf: 'flex-start',
+    paddingVertical: spacing[1],
+    paddingHorizontal: spacing[1],
   },
 });

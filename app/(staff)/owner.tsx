@@ -10,6 +10,7 @@ import {
 import { useRouter } from 'expo-router';
 import {
   AlertTriangle,
+  Building2,
   ClipboardCheck,
   Crown,
   HandCoins,
@@ -40,6 +41,7 @@ import { CashflowCard } from '@/components/domain/CashflowCard';
 import { ImportStockModal } from '@/components/domain/ImportStockModal';
 import { CreateStaffAccountModal } from '@/components/domain/CreateStaffAccountModal';
 import { ManualCashflowModal } from '@/components/domain/ManualCashflowModal';
+import { CreateSupplierModal } from '@/components/domain/CreateSupplierModal';
 import { PaySupplierDebtModal } from '@/components/domain/PaySupplierDebtModal';
 import { AdjustStockModal } from '@/components/domain/AdjustStockModal';
 import { EditAccountModal } from '@/components/domain/EditAccountModal';
@@ -57,6 +59,7 @@ export default function OwnerExclusiveScreen() {
   const createStaffAccount = useMobileStore((s) => s.createStaffAccount);
   const toggleStaffAccountLock = useMobileStore((s) => s.toggleStaffAccountLock);
   const recordCashflowEntry = useMobileStore((s) => s.recordCashflowEntry);
+  const createSupplier = useMobileStore((s) => s.createSupplier);
   const paySupplierDebt = useMobileStore((s) => s.paySupplierDebt);
   const adjustInventoryStock = useMobileStore((s) => s.adjustInventoryStock);
   const updateStaffAccount = useMobileStore((s) => s.updateStaffAccount);
@@ -72,6 +75,7 @@ export default function OwnerExclusiveScreen() {
   const [selectedIngredientId, setSelectedIngredientId] = useState<string | null>(null);
   const [staffModalOpen, setStaffModalOpen] = useState(false);
   const [manualCashflowOpen, setManualCashflowOpen] = useState(false);
+  const [supplierModalOpen, setSupplierModalOpen] = useState(false);
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [selectedSupplierId, setSelectedSupplierId] = useState<string | null>(null);
   const [adjustingIngredient, setAdjustingIngredient] = useState<NguyenLieu | null>(null);
@@ -334,14 +338,16 @@ export default function OwnerExclusiveScreen() {
             </View>
           </AppCard>
 
-          {/* Công nợ Nhà cung cấp & Thanh toán */}
+          {/* Nhà cung cấp & Công nợ */}
           <AppCard
             accentColor={totalSupplierDebt > 0 ? colors.stBilling : colors.stEmpty}
             style={styles.stockBanner}
           >
             <View style={styles.rowBetween}>
               <View style={styles.headerLeft}>
-                <Text style={typography.captionBold}>CÔNG NỢ NHÀ CUNG CẤP</Text>
+                <Text style={typography.captionBold}>
+                  NHÀ CUNG CẤP & CÔNG NỢ ({snapshot.tbl_nha_cung_cap.length})
+                </Text>
                 <Text
                   style={[
                     typography.metric,
@@ -358,6 +364,17 @@ export default function OwnerExclusiveScreen() {
                     : 'Không còn công nợ nhà cung cấp.'}
                 </Text>
               </View>
+            </View>
+
+            <View style={styles.supplierActionRow}>
+              <AppButton
+                label="Thêm NCC"
+                variant="secondary"
+                compact
+                icon={<Building2 size={15} color={colors.ink} />}
+                onPress={() => setSupplierModalOpen(true)}
+                style={{ flex: 1 }}
+              />
               {suppliersWithDebt.length > 0 ? (
                 <AppButton
                   label="Trả nợ NCC"
@@ -368,9 +385,42 @@ export default function OwnerExclusiveScreen() {
                     setSelectedSupplierId(suppliersWithDebt[0]?.ma_nha_cung_cap ?? null);
                     setDebtModalOpen(true);
                   }}
+                  style={{ flex: 1 }}
                 />
               ) : null}
             </View>
+
+            {snapshot.tbl_nha_cung_cap.length > 0 ? (
+              <View style={styles.supplierList}>
+                {snapshot.tbl_nha_cung_cap.map((sup) => (
+                  <View key={sup.ma_nha_cung_cap} style={styles.supplierRow}>
+                    <View style={styles.headerLeft}>
+                      <Text style={typography.smallBold} numberOfLines={1}>
+                        {shortSupplierName(sup.ten_nha_cung_cap)}
+                      </Text>
+                      <Text style={typography.caption} numberOfLines={1}>
+                        {sup.nguoi_lien_he} · {sup.so_dien_thoai}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        typography.captionBold,
+                        {
+                          color:
+                            Number(sup.cong_no_hien_tai) > 0
+                              ? colors.stServingInk
+                              : colors.stEmptyInk,
+                        },
+                      ]}
+                    >
+                      {Number(sup.cong_no_hien_tai) > 0
+                        ? formatVnd(sup.cong_no_hien_tai)
+                        : '0đ'}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </AppCard>
 
           <FilterSelectPanel
@@ -608,7 +658,14 @@ export default function OwnerExclusiveScreen() {
         snapshot={snapshot}
         preselectedIngredientId={selectedIngredientId}
         onClose={() => setImportModalOpen(false)}
+        onOpenAddSupplier={() => setSupplierModalOpen(true)}
         onConfirm={createWarehouseImportOrder}
+      />
+
+      <CreateSupplierModal
+        visible={supplierModalOpen}
+        onClose={() => setSupplierModalOpen(false)}
+        onSubmit={createSupplier}
       />
 
       <CreateStaffAccountModal
@@ -723,6 +780,23 @@ const styles = StyleSheet.create({
     gap: spacing[3],
   },
   stockBanner: {
+    gap: spacing[2],
+  },
+  supplierActionRow: {
+    flexDirection: 'row',
+    gap: spacing[2],
+    paddingTop: spacing[1],
+  },
+  supplierList: {
+    gap: spacing[2],
+    paddingTop: spacing[2],
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
+  },
+  supplierRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing[2],
   },
   itemCard: {

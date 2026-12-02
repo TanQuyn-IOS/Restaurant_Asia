@@ -2,6 +2,7 @@ import type {
   AuthUser,
   DatabaseSnapshot,
   HoaDon,
+  NhaCungCap,
   NhanVien,
   PhieuNhapHang,
   RoleCode,
@@ -14,6 +15,7 @@ import type {
   AdjustInventoryInput,
   AreaInput,
   CancelReservationInput,
+  CreateSupplierInput,
   ManualCashflowInput,
   PaySupplierDebtInput,
   SettlePayrollInput,
@@ -527,6 +529,20 @@ export const apiClient = {
     return requestJson<RestMutationResponse<SoQuyDongTien>>(
       baseUrl,
       '/api/v1/owner/cashflow',
+      { method: 'POST', token, body: JSON.stringify(payload) },
+      options,
+    );
+  },
+
+  createSupplier(
+    baseUrl: string,
+    token: string | null | undefined,
+    payload: CreateSupplierInput,
+    options?: RequestOptions,
+  ) {
+    return requestJson<RestMutationResponse<NhaCungCap>>(
+      baseUrl,
+      '/api/v1/owner/suppliers',
       { method: 'POST', token, body: JSON.stringify(payload) },
       options,
     );

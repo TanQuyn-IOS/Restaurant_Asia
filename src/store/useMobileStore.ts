@@ -51,6 +51,7 @@ import {
   applyAddTable,
   applyAdjustInventoryStock,
   applyCancelReservation,
+  applyCreateSupplier,
   applyDeleteArea,
   applyDeleteTable,
   applyPaySupplierDebt,
@@ -64,6 +65,7 @@ import {
   type AdjustInventoryInput,
   type AreaInput,
   type CancelReservationInput,
+  type CreateSupplierInput,
   type LocalMutationResult,
   type ManualCashflowInput,
   type PaySupplierDebtInput,
@@ -241,6 +243,9 @@ interface MobileStoreState {
   ) => Promise<{ ok: boolean; message: string }>;
   recordCashflowEntry: (
     payload: ManualCashflowInput,
+  ) => Promise<{ ok: boolean; message: string }>;
+  createSupplier: (
+    payload: CreateSupplierInput,
   ) => Promise<{ ok: boolean; message: string }>;
   paySupplierDebt: (
     maNhaCungCap: string,
@@ -2243,6 +2248,13 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       return executeRestWithSyncFallback(
         () => apiClient.recordCashflowEntry(get().apiBaseUrl, get().authToken, payload),
         (snap, role) => applyRecordCashflowEntry(snap, role, payload),
+      );
+    },
+
+    createSupplier: async (payload) => {
+      return executeRestWithSyncFallback(
+        () => apiClient.createSupplier(get().apiBaseUrl, get().authToken, payload),
+        (snap, role) => applyCreateSupplier(snap, role, payload),
       );
     },
 

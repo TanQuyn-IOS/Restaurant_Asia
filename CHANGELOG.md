@@ -1,5 +1,16 @@
 # Changelog — AC-RMS Mobile
 
+## [1.1.1] - 2026-12-02
+
+### Added
+- **Thêm nhà cung cấp mới (`src/domain/managementRules.ts`, `src/services/apiClient.ts`, `src/store/useMobileStore.ts`, `src/components/domain/CreateSupplierModal.tsx`, `app/(staff)/owner.tsx`, `src/components/domain/ImportStockModal.tsx`)**:
+  - Cho phép Chủ nhà hàng (`Owner`) thêm nhà cung cấp mới (tự sinh mã `NCC-xx` hoặc nhập mã tùy chỉnh, kiểm tra trùng mã/SĐT/tên, công nợ đầu kỳ ≥ 0), gọi `POST /api/v1/owner/suppliers` kèm fallback `/api/v1/sync`.
+  - Hiển thị danh sách nhà cung cấp trực tiếp trong thẻ **Nhà cung cấp & Công nợ** trên màn `Owner` (tab Kho) kèm nút **Thêm NCC** và lối tắt **+ Thêm nhà cung cấp mới** ngay trong hộp thoại `ImportStockModal`.
+
+### Fixed
+- **Lịch ca (`src/components/domain/ShiftScheduleSection.tsx`, `src/components/domain/AssignShiftModal.tsx`, `src/domain/managementRules.ts`)**:
+  - Loại bỏ lặp khung giờ khi `ten_ca` đã có sẵn giờ (vd. `Ca Sáng (06:00 - 14:00)`), bỏ mã `PC-01` trên thẻ lịch ca và chuẩn hóa hiển thị ngày `DD/MM/YYYY`.
+
 ## [1.1.0] - 2026-12-01
 
 ### Added

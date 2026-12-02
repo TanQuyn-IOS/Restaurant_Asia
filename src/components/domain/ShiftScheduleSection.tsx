@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { CalendarClock, Clock, LogIn, LogOut, MapPin, Plus, SlidersHorizontal } from 'lucide-react-native';
 import type { DatabaseSnapshot, PhanCongCa } from '@/types/database';
+import { formatDisplayDateVi, formatShiftTimeDisplay } from '@/domain/managementRules';
 import { colors, radius, spacing, touchTarget, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
 import { AppCard } from '@/components/ui/AppCard';
@@ -188,7 +189,7 @@ export function ShiftScheduleSection({
                   <View style={styles.headerLeft}>
                     <Text style={typography.h3}>{nv?.ho_ten ?? pc.ma_nhan_vien}</Text>
                     <Text style={typography.caption}>
-                      {pc.ma_phan_cong} · Ngày {pc.ngay_lam_viec}
+                      Ngày {formatDisplayDateVi(pc.ngay_lam_viec)}
                     </Text>
                   </View>
                   <StatusBadge label={meta.label} tone={meta.tone} />
@@ -199,9 +200,7 @@ export function ShiftScheduleSection({
                   <View style={styles.inlineRow}>
                     <Clock size={14} color={colors.inkSoft} />
                     <Text style={[typography.smallMedium, { flex: 1 }]}>
-                      {ca
-                        ? `${ca.ten_ca} (${ca.gio_bat_dau.slice(0, 5)}–${ca.gio_ket_thuc.slice(0, 5)})`
-                        : pc.ma_ca}
+                      {ca ? formatShiftTimeDisplay(ca) : pc.ma_ca}
                     </Text>
                   </View>
                   <View style={styles.inlineRow}>

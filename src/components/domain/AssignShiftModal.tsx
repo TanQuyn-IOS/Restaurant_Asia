@@ -10,6 +10,7 @@ import {
 import { CalendarPlus } from 'lucide-react-native';
 import type { DatabaseSnapshot } from '@/types/database';
 import { getLocalIsoDate } from '@/domain/businessRules';
+import { shortShiftName } from '@/domain/managementRules';
 import { colors, fonts, radius, spacing, touchTarget, typeScale, typography } from '@/theme/tokens';
 import { AppButton } from '@/components/ui/AppButton';
 import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
@@ -105,7 +106,7 @@ export function AssignShiftModal({
         onChange: setShiftId,
         options: snapshot.tbl_ca_lam_viec.map((ca) => ({
           value: ca.ma_ca,
-          label: ca.ten_ca,
+          label: shortShiftName(ca.ten_ca),
           badgeText: `${ca.gio_bat_dau.slice(0, 5)}–${ca.gio_ket_thuc.slice(0, 5)}`,
         })),
       },

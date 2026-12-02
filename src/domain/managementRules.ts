@@ -5,6 +5,7 @@ import type {
   CashflowType,
   DatabaseSnapshot,
   KhuVuc,
+  NhaCungCap,
   NhanVien,
   RoleCode,
   SoQuyDongTien,
@@ -84,6 +85,16 @@ export interface ManualCashflowInput {
   hinh_thuc_quy: 'TienMat' | 'TaiKhoanNganHang';
   dien_giai: string;
   ma_chung_tu_goc?: string | null;
+}
+
+export interface CreateSupplierInput {
+  ma_nha_cung_cap?: string;
+  ten_nha_cung_cap: string;
+  nguoi_lien_he: string;
+  so_dien_thoai: string;
+  dia_chi?: string | null;
+  so_tai_khoan?: string | null;
+  cong_no_hien_tai?: number | string;
 }
 
 export interface PaySupplierDebtInput {
@@ -263,6 +274,32 @@ export function parseShiftHours(start: string, end: string): number {
   let e = toMin(end);
   if (e <= s) e += 24 * 60;
   return Number(((e - s) / 60).toFixed(1));
+}
+
+/** Rút gọn tên ca nếu tên đã kèm khung giờ ở cuối (vd: "Ca Sáng (06:00 - 14:00)" → "Ca Sáng"). */
+export function shortShiftName(tenCa: string): string {
+  return tenCa
+    .replace(/\s*\(\s*\d{1,2}:\d{2}\s*[-–—−]\s*\d{1,2}:\d{2}\s*\)\s*$/, '')
+    .trim();
+}
+
+/** Hiển thị tên ca + khung giờ duy nhất, tránh lặp giờ khi `ten_ca` đã chứa khung giờ. */
+export function formatShiftTimeDisplay(
+  ca: Pick<CaLamViec, 'ten_ca' | 'gio_bat_dau' | 'gio_ket_thuc'>,
+): string {
+  const baseName = shortShiftName(ca.ten_ca) || ca.ten_ca.trim();
+  const start = ca.gio_bat_dau?.slice(0, 5) ?? '';
+  const end = ca.gio_ket_thuc?.slice(0, 5) ?? '';
+  return start && end ? `${baseName} (${start}–${end})` : baseName;
+}
+
+/** Chuẩn hóa chuỗi ngày SQL/ISO (`2026-11-24` hoặc `2026-11-24T00:00:00.000Z`) thành `24/11/2026`. */
+export function formatDisplayDateVi(rawDate: string | null | undefined): string {
+  const raw = rawDate?.trim();
+  if (!raw) return '—';
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return raw;
+  return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
 function getLatestLedgerBalance(entries: SoQuyDongTien[]): number {
@@ -1440,6 +1477,147 @@ export function applyRecordCashflowEntry(
     nextSnapshot: next,
     actionType: 'RECORD_CASHFLOW',
     message: `Đã ghi bút toán ${created.ma_giao_dich_quy} (${amount.toLocaleString('vi-VN')}đ).`,
+    resultData: created,
+  };
+}
+
+export function applyCreateSupplier(
+  snapshot: DatabaseSnapshot,
+  role: RoleCode | undefined | null,
+  input: CreateSupplierInput,
+): LocalMutationResult<NhaCungCap> {
+  if (role !== 'Owner') {
+    return {
+      ok: false,
+      code: 'RBAC_FORBIDDEN_403',
+      message: '[CHẶN BẢO MẬT 403 - FR-19] Chỉ Chủ nhà hàng được phép thêm nhà cung cấp.',
+    };
+  }
+
+  const tenNcc = String(input.ten_nha_cung_cap ?? '').trim();
+  const nguoiLienHe = String(input.nguoi_lien_he ?? '').trim();
+  const phone = String(input.so_dien_thoai ?? '')
+    .trim()
+    .replace(/[\s.-]/g, '');
+  const diaChi = input.dia_chi ? String(input.dia_chi).trim() : null;
+  const soTaiKhoan = input.so_tai_khoan ? String(input.so_tai_khoan).trim() : null;
+  const rawDebt =
+    input.cong_no_hien_tai === undefined ||
+    input.cong_no_hien_tai === null ||
+    String(input.cong_no_hien_tai).trim() === ''
+      ? 0
+      : Number(input.cong_no_hien_tai);
+
+  if (tenNcc.length < 2 || tenNcc.length > 150) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Tên nhà cung cấp phải từ 2 đến 150 ký tự.',
+    };
+  }
+  if (nguoiLienHe.length < 2 || nguoiLienHe.length > 100) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Tên người liên hệ phải từ 2 đến 100 ký tự.',
+    };
+  }
+  if (!/^\d{9,15}$/.test(phone)) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Số điện thoại nhà cung cấp phải gồm 9–15 chữ số.',
+    };
+  }
+  if (diaChi && diaChi.length > 255) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Địa chỉ nhà cung cấp không được vượt quá 255 ký tự.',
+    };
+  }
+  if (soTaiKhoan && soTaiKhoan.length > 50) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Số tài khoản ngân hàng không được vượt quá 50 ký tự.',
+    };
+  }
+  if (!Number.isFinite(rawDebt) || rawDebt < 0) {
+    return {
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message: 'Công nợ đầu kỳ phải là số không âm.',
+    };
+  }
+
+  const next = cloneSnapshot(snapshot);
+  const existingCodes = next.tbl_nha_cung_cap.map((s) => s.ma_nha_cung_cap);
+  const requestedCode = String(input.ma_nha_cung_cap ?? '')
+    .trim()
+    .toUpperCase();
+  let maNcc = requestedCode;
+  if (maNcc) {
+    if (!/^[A-Z0-9_-]{2,20}$/.test(maNcc)) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        message: 'Mã nhà cung cấp chỉ gồm chữ, số, dấu gạch ngang/dưới (2–20 ký tự).',
+      };
+    }
+    if (existingCodes.some((c) => c.toUpperCase() === maNcc)) {
+      return {
+        ok: false,
+        code: 'DUPLICATE_SUPPLIER_CODE',
+        message: `Mã nhà cung cấp "${maNcc}" đã tồn tại.`,
+      };
+    }
+  } else {
+    const seqCandidate = `NCC-${String(next.tbl_nha_cung_cap.length + 1).padStart(2, '0')}`;
+    maNcc = existingCodes.some((c) => c.toUpperCase() === seqCandidate)
+      ? generateEntityId('NCC', 20)
+      : seqCandidate;
+  }
+
+  if (
+    next.tbl_nha_cung_cap.some(
+      (s) => s.so_dien_thoai.replace(/[\s.-]/g, '') === phone,
+    )
+  ) {
+    return {
+      ok: false,
+      code: 'DUPLICATE_SUPPLIER_PHONE',
+      message: `Số điện thoại "${phone}" đã thuộc về một nhà cung cấp khác.`,
+    };
+  }
+  if (
+    next.tbl_nha_cung_cap.some(
+      (s) => s.ten_nha_cung_cap.trim().toLowerCase() === tenNcc.toLowerCase(),
+    )
+  ) {
+    return {
+      ok: false,
+      code: 'DUPLICATE_SUPPLIER_NAME',
+      message: `Nhà cung cấp "${tenNcc}" đã tồn tại trong danh mục.`,
+    };
+  }
+
+  const created: NhaCungCap = {
+    ma_nha_cung_cap: maNcc,
+    ten_nha_cung_cap: tenNcc,
+    nguoi_lien_he: nguoiLienHe,
+    so_dien_thoai: phone,
+    dia_chi: diaChi || null,
+    so_tai_khoan: soTaiKhoan || null,
+    cong_no_hien_tai: Math.round(rawDebt),
+  };
+  next.tbl_nha_cung_cap.push(created);
+
+  return {
+    ok: true,
+    nextSnapshot: next,
+    actionType: 'CREATE_SUPPLIER',
+    message: `Đã thêm nhà cung cấp "${created.ten_nha_cung_cap}" (${created.ma_nha_cung_cap}).`,
     resultData: created,
   };
 }
