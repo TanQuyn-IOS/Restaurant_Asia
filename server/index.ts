@@ -39,6 +39,7 @@ import {
   addTableInSnapshot,
   adjustInventoryStockInSnapshot,
   cancelReservationInSnapshot,
+  createSupplierInSnapshot,
   deleteAreaInSnapshot,
   deleteTableInSnapshot,
   paySupplierDebtInSnapshot,
@@ -52,6 +53,7 @@ import {
   type AdjustInventoryInput,
   type AreaInput,
   type CancelReservationInput,
+  type CreateSupplierInput,
   type ManualCashflowInput,
   type PaySupplierDebtInput,
   type RestOpResult,
@@ -614,6 +616,12 @@ app.post('/api/v1/hr/payroll/settle', requireAuth, (req: AuthedRequest, res: Res
 app.post('/api/v1/owner/cashflow', requireAuth, (req: AuthedRequest, res: Response) => {
   void executeRestMutation(req, res, (snap, actor) =>
     recordCashflowEntryInSnapshot(snap, actor, (req.body ?? {}) as ManualCashflowInput),
+  );
+});
+
+app.post('/api/v1/owner/suppliers', requireAuth, (req: AuthedRequest, res: Response) => {
+  void executeRestMutation(req, res, (snap, actor) =>
+    createSupplierInSnapshot(snap, actor, (req.body ?? {}) as CreateSupplierInput),
   );
 });
 

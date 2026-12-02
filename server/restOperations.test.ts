@@ -7,6 +7,7 @@ import {
   addTableInSnapshot,
   adjustInventoryStockInSnapshot,
   cancelReservationInSnapshot,
+  createSupplierInSnapshot,
   deleteAreaInSnapshot,
   deleteTableInSnapshot,
   paySupplierDebtInSnapshot,
@@ -428,5 +429,73 @@ describe('Backend REST Operations — Owner Exclusive Finance, Inventory & Accou
     );
     expect(accAfter?.ma_vai_tro).toBe(cashierRole.ma_vai_tro);
     expect(accAfter && verifyPasswordAgainstHash('NewPass2026', accAfter.mat_khau_hash)).toBe(true);
+  });
+
+  it('allows Owner to create suppliers with auto/custom codes while enforcing RBAC and uniqueness', () => {
+    const snap = cloneSnap();
+    const initialCount = snap.tbl_nha_cung_cap.length;
+
+    // Non-Owner blocked
+    const forbidden = createSupplierInSnapshot(snap, MANAGER_ACTOR, {
+      ten_nha_cung_cap: 'Nông Sản Đà Lạt',
+      nguoi_lien_he: 'Anh Minh',
+      so_dien_thoai: '0905888999',
+    });
+    expect(forbidden.ok).toBe(false);
+    if (!forbidden.ok) expect(forbidden.statusCode).toBe(403);
+
+    // Invalid phone & negative debt rejected
+    const badPhone = createSupplierInSnapshot(snap, OWNER_ACTOR, {
+      ten_nha_cung_cap: 'Nông Sản Đà Lạt',
+      nguoi_lien_he: 'Anh Minh',
+      so_dien_thoai: '123',
+    });
+    expect(badPhone.ok).toBe(false);
+    if (!badPhone.ok) expect(badPhone.statusCode).toBe(400);
+
+    const badDebt = createSupplierInSnapshot(snap, OWNER_ACTOR, {
+      ten_nha_cung_cap: 'Nông Sản Đà Lạt',
+      nguoi_lien_he: 'Anh Minh',
+      so_dien_thoai: '0905888999',
+      cong_no_hien_tai: -100,
+    });
+    expect(badDebt.ok).toBe(false);
+    if (!badDebt.ok) expect(badDebt.statusCode).toBe(400);
+
+    // Happy path with auto-generated code
+    const created = createSupplierInSnapshot(snap, OWNER_ACTOR, {
+      ten_nha_cung_cap: 'Công ty Nông Sản Sạch Đà Lạt',
+      nguoi_lien_he: 'Nguyễn Văn Minh',
+      so_dien_thoai: '0905 888 999',
+      dia_chi: 'Đà Lạt, Lâm Đồng',
+      so_tai_khoan: 'ACB - 123456789',
+      cong_no_hien_tai: 1_500_000,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.statusCode).toBe(201);
+    expect(created.actionType).toBe('CREATE_SUPPLIER');
+    expect(created.resultData?.ma_nha_cung_cap).toBe(`NCC-${String(initialCount + 1).padStart(2, '0')}`);
+    expect(created.resultData?.so_dien_thoai).toBe('0905888999');
+    expect(created.resultData?.cong_no_hien_tai).toBe(1_500_000);
+    expect(created.nextSnapshot.tbl_nha_cung_cap).toHaveLength(initialCount + 1);
+
+    // Duplicate phone / name / code rejected with 409
+    const dupPhone = createSupplierInSnapshot(created.nextSnapshot, OWNER_ACTOR, {
+      ten_nha_cung_cap: 'NCC Khác',
+      nguoi_lien_he: 'Chị Lan',
+      so_dien_thoai: '0905888999',
+    });
+    expect(dupPhone.ok).toBe(false);
+    if (!dupPhone.ok) expect(dupPhone.statusCode).toBe(409);
+
+    const dupCode = createSupplierInSnapshot(created.nextSnapshot, OWNER_ACTOR, {
+      ma_nha_cung_cap: created.resultData!.ma_nha_cung_cap,
+      ten_nha_cung_cap: 'NCC Khác 2',
+      nguoi_lien_he: 'Chị Lan',
+      so_dien_thoai: '0905777666',
+    });
+    expect(dupCode.ok).toBe(false);
+    if (!dupCode.ok) expect(dupCode.statusCode).toBe(409);
   });
 });

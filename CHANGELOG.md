@@ -1,5 +1,10 @@
 # CHANGELOG — Hệ Thống Quản Lý Nhà Hàng Châu Á (AC-RMS)
 
+## [2.5.1] - 2026-12-02
+### Added
+- **REST API thêm nhà cung cấp (`server/restOperations.ts`, `server/index.ts`, `server/restOperations.test.ts`):**
+  - Bổ sung `POST /api/v1/owner/suppliers` (chỉ `Owner`, RBAC 403 đối với vai trò khác) hỗ trợ tự sinh mã `NCC-xx` hoặc nhận mã tùy chỉnh, kiểm tra hợp lệ SĐT (9–15 số), công nợ đầu kỳ ≥ 0, chặn trùng mã/SĐT/tên (409), lưu MySQL và phát realtime `acrms:state_updated`.
+
 ## [2.5.0] - 2026-12-01
 ### Added
 - **Tách 14 REST API nghiệp vụ chi tiết trên Backend (`server/restOperations.ts`, `server/index.ts`):**
